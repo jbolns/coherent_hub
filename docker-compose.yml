@@ -1,0 +1,114 @@
+# PRIMARY DOCKER COMPOSE FILE TO INIT THE OLLAMA LLM HUB
+services:
+  # Start by running ollama
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      - OLLAMA_CONTEXT_LENGTH=32768
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_KEEP_ALIVE=1h
+      - OLLAMA_PARALLEL=1
+      - HTTP_TIMEOUT=300s
+    networks:
+      - ollama-hub
+
+    # Bring PostGreSQL online for async task sharing
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - ollama-hub
+
+  # Initialise LiteLLM if both Ollama and Postgres come online
+  litellm:
+    image: ghcr.io/berriai/litellm:latest
+    container_name: litellm
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml
+    command: ["--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "4000"]
+    env_file:
+      - .env
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      - OLLAMA_API_BASE=http://ollama:11434
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - LITELLM_MASTER_KEY=${OPENAI_API_KEY}
+      - LITELLM_LOG=ERROR
+      - HTTPX_FORCE_IPV4=true
+    networks:
+      - ollama-hub
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Initialise Ollama UI via LiteLLM
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: ollama-web-ui
+    restart: unless-stopped
+    depends_on:
+      - litellm
+    ports:
+      - "3000:8080"
+    volumes:
+      - open-webui_data:/app/backend/data
+    environment:
+      - OPENAI_API_BASE_URL=http://litellm:4000/v1
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ENABLE_OLLAMA_API=false
+      - WEBUI_AUTH=false
+    networks:
+      - ollama-hub
+
+# Explicitly name network
+networks:
+  ollama-hub:
+    name: ollama-hub
+    driver: bridge
+
+# Attach persistent volumes
+volumes:
+  ollama_models:
+    name: ollama-hub-data
+  open-webui_data:
+    name: ollama-hub-ui-data
+  postgres_data:
+    name: ollama-hub-db-data

@@ -1,0 +1,63 @@
+# MAIN CONFIGURATION FILE FOR LITE-LLM
+model_list:
+  #### LOCAL MODELS
+  - model_name: qwen2.5:14b
+    litellm_params:
+      model: ollama_chat/qwen2.5:14b
+      api_base: os.environ/OLLAMA_API_BASE
+      num_ctx: 16384
+      request_timeout: 600
+      model_info:
+        supports_function_calling: true
+
+  - model_name: qwen2.5-coder:14b
+    litellm_params:
+      model: ollama_chat/qwen2.5-coder:14b
+      api_base: os.environ/OLLAMA_API_BASE
+      num_ctx: 16384
+      request_timeout: 600
+      model_info:
+        supports_function_calling: true
+
+  - model_name: deepseek-coder-v2:16b
+    litellm_params:
+      model: ollama_chat/deepseek-coder-v2:16b
+      api_base: os.environ/OLLAMA_API_BASE
+      num_ctx: 16384
+      request_timeout: 600
+      model_info:
+        supports_function_calling: true
+  
+  #### CLOUD MODELS
+  - model_name: gemini-flash
+    litellm_params:
+        model: gemini/gemini-3.5-flash
+        api_key: os.environ/GEMINI_API_KEY
+        timeout: 10
+        rpm: 5
+        tpm: 240000
+        rpd: 20
+    
+  - model_name: gemini-lite
+    litellm_params:
+        model: gemini/gemini-3.5-flash-lite
+        api_key: os.environ/GEMINI_API_KEY
+        timeout: 10
+        rpm: 5
+        tpm: 240000
+        rpd: 20
+
+# General settings
+litellm_settings:
+  drop_params: true
+
+# Local buffer queue to hold requests when thresholds exceeded
+router_settings:
+  routing_strategy: simple-shuffle
+  cooldown_time: 30
+  fallbacks:
+    - gemini-flash: ["gemini-lite", "qwen2.5-coder:14b"]
+    - gemini-lite: ["qwen2.5-coder:14b"]
+    - qwen2.5:14b: ["qwen2.5-coder:14b"]
+    - qwen2.5-coder:14b: ["deepseek-coder-v2:16b"]
+    - deepseek-coder-v2:16b: ["qwen2.5-coder:14b"]
