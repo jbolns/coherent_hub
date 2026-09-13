@@ -3,4 +3,4 @@
 
 Nothing out of the ordinary.
 
-For the time being, it is simply a Docker container running LiteLLM + Ollama.
+For the time being, it is simply a Docker container running LiteLLM + Ollama. I edited this README.
