@@ -1,6 +1,6 @@
 # MAIN CONFIGURATION FILE FOR LITE-LLM
 model_list:
-  #### LOCAL MODELS
+  ## LOCAL MODELS
   - model_name: qwen2.5:14b
     litellm_params:
       model: ollama_chat/qwen2.5:14b
@@ -28,7 +28,44 @@ model_list:
       model_info:
         supports_function_calling: true
   
-  #### CLOUD MODELS
+  ## CLOUD MODELS
+  ### CLINE PASS
+  - model_name: cline-pass-kimi-k3
+    litellm_params:
+      model: openai/cline-pass/kimi-k3
+      api_key: os.environ/CLINE_PASS_API_KEY
+      api_base: https://api.cline.bot/api/v1
+      request_timeout: 300
+
+  - model_name: cline-pass-deepseek-v4-pro
+    litellm_params:
+      model: openai/cline-pass/deepseek-v4-pro
+      api_key: os.environ/CLINE_PASS_API_KEY
+      api_base: https://api.cline.bot/api/v1
+      request_timeout: 300
+
+  - model_name: cline-pass-qwen3.8-max
+    litellm_params:
+      model: openai/cline-pass/qwen3.8-max
+      api_key: os.environ/CLINE_PASS_API_KEY
+      api_base: https://api.cline.bot/api/v1
+      request_timeout: 300
+
+  - model_name: cline-pass-qwen3.7-plus
+    litellm_params:
+      model: openai/cline-pass/qwen3.7-plus
+      api_key: os.environ/CLINE_PASS_API_KEY
+      api_base: https://api.cline.bot/api/v1
+      request_timeout: 300
+
+  - model_name: cline-pass-deepseek-v4.1-flash
+    litellm_params:
+      model: openai/cline-pass/deepseek-v4.1-flash
+      api_key: os.environ/CLINE_PASS_API_KEY
+      api_base: https://api.cline.bot/api/v1
+      request_timeout: 180
+
+  ### GEMINI
   - model_name: gemini-flash
     litellm_params:
         model: gemini/gemini-3.5-flash
@@ -51,6 +88,9 @@ model_list:
 litellm_settings:
   drop_params: true
 
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
 # Local buffer queue to hold requests when thresholds exceeded
 router_settings:
   routing_strategy: simple-shuffle
@@ -61,3 +101,8 @@ router_settings:
     - qwen2.5:14b: ["qwen2.5-coder:14b"]
     - qwen2.5-coder:14b: ["deepseek-coder-v2:16b"]
     - deepseek-coder-v2:16b: ["qwen2.5-coder:14b"]
+    - cline-pass-kimi-k3: ["cline-pass-deepseek-v4-pro"]
+    - cline-pass-deepseek-v4-pro: ["cline-pass-qwen3.8-max"]
+    - cline-pass-qwen3.8-max: ["cline-pass-qwen3.7-plus"]
+    - cline-pass-qwen3.7-plus: ["cline-pass-deepseek-v4-flash"]
+    - cline-pass-deepseek-v4-flash: ["gemini-lite"]
