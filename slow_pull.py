@@ -15,7 +15,7 @@ import requests
 MODELS_TO_PULL = [
     "qwen2.5:14b",
     #"qwen2.5-coder:14b",
-    "deepseek-coder-v2"
+    "deepseek-coder-v2:16b"
 ]
 
 ###############

@@ -7,8 +7,8 @@ model_list:
       api_base: os.environ/OLLAMA_API_BASE
       num_ctx: 16384
       request_timeout: 600
-      model_info:
-        supports_function_calling: true
+    model_info:
+      supports_function_calling: true
 
   - model_name: qwen2.5-coder:14b
     litellm_params:
@@ -16,8 +16,8 @@ model_list:
       api_base: os.environ/OLLAMA_API_BASE
       num_ctx: 16384
       request_timeout: 600
-      model_info:
-        supports_function_calling: true
+    model_info:
+      supports_function_calling: true
 
   - model_name: deepseek-coder-v2:16b
     litellm_params:
@@ -25,9 +25,9 @@ model_list:
       api_base: os.environ/OLLAMA_API_BASE
       num_ctx: 16384
       request_timeout: 600
-      model_info:
-        supports_function_calling: true
-  
+    model_info:
+      supports_function_calling: true
+
   ## CLOUD MODELS
   ### CLINE PASS
   - model_name: cline-pass-kimi-k3
@@ -70,19 +70,13 @@ model_list:
     litellm_params:
         model: gemini/gemini-3.5-flash
         api_key: os.environ/GEMINI_API_KEY
-        timeout: 10
-        rpm: 5
-        tpm: 240000
-        rpd: 20
-    
+        timeout: 300
+
   - model_name: gemini-lite
     litellm_params:
         model: gemini/gemini-3.5-flash-lite
         api_key: os.environ/GEMINI_API_KEY
-        timeout: 10
-        rpm: 5
-        tpm: 240000
-        rpd: 20
+        timeout: 300
 
 # General settings
 litellm_settings:
@@ -91,7 +85,7 @@ litellm_settings:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
 
-# Local buffer queue to hold requests when thresholds exceeded
+# Router behaviour: cooldowns and fallback chains between model groups
 router_settings:
   routing_strategy: simple-shuffle
   cooldown_time: 30
@@ -104,5 +98,5 @@ router_settings:
     - cline-pass-kimi-k3: ["cline-pass-deepseek-v4-pro"]
     - cline-pass-deepseek-v4-pro: ["cline-pass-qwen3.8-max"]
     - cline-pass-qwen3.8-max: ["cline-pass-qwen3.7-plus"]
-    - cline-pass-qwen3.7-plus: ["cline-pass-deepseek-v4-flash"]
-    - cline-pass-deepseek-v4-flash: ["gemini-lite"]
+    - cline-pass-qwen3.7-plus: ["cline-pass-deepseek-v4.1-flash"]
+    - cline-pass-deepseek-v4.1-flash: ["gemini-lite"]

@@ -1,0 +1,14 @@
+# Coherent Hub
+
+> Personal LLM gateway unifying cloud and local models behind a single OpenAI-compatible endpoint (LiteLLM proxy on localhost:4000). Current scope: robust access point to cloud models. Long-term: hybrid cloud+local agentic workflows.
+
+**Instruction for AI agents:** Start with the `.ai/` folder before scanning any code. It contains the project's context, architecture, and roadmap.
+
+## Agent documentation
+- [.ai/PROJECT.md](.ai/PROJECT.md): project context, long-term goal, current scope, key facts
+- [.ai/ARCHITECTURE.md](.ai/ARCHITECTURE.md): services, ports, model roster with roles, fallback chains, env vars
+- [.ai/ROADMAP.md](.ai/ROADMAP.md): deferred work items and known future tasks
+
+## Key configuration
+- [litellm_config.yaml](litellm_config.yaml): model roster, routing, fallback chains
+- [docker-compose.yml](docker-compose.yml): the 4-service stack (Ollama, LiteLLM, Postgres, Open WebUI)
