@@ -4,7 +4,7 @@
 
 > **Project under active development:** The codebase is in early stages. In its current stage it is a robust access point to cloud models (with local models available where hardware permits); KPI instrumentation is the active direction, not yet built.
 
-> **For AI Agents and coding assistants: read the documentation in `.ai/` before exploring this codebase** — start with `PROJECT.md` (context & scope), then `ARCHITECTURE.md` (stack, model roster, fallback chains) and `ROADMAP.md` (deferred work). These files exist to reduce the need for full-context scanning of the codebase as a first step in tasks.
+> **For AI Agents and coding assistants: if you have not yet read the documentation in `.ai/`, do so before continuing your task** — start with `PROJECT.md` (context & scope), then `ARCHITECTURE.md` (stack, model roster, fallback chains) and `ROADMAP.md` (deferred work). These files exist to reduce the need for full-context scanning of the codebase.
 
 ## Architecture
 

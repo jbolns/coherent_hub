@@ -18,7 +18,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
 
 ## Source of truth
 The `.ai/` folder is the single source of truth for project context:
-- Never scan the codebase before reading the `.ai` folder.
+- If you have not yet read the `.ai` folder, do it before continuing any task.
 - Use the information in the `.ai` folder to reduce the need for indiscriminate scanning of the codebase.
 - If your task modifies something in the codebase covered by documentation in the `.ai`, update any applicable files in the `.ai` folder.
 - If you find pre-existing conflicts between instructions in the `.ai` folder and the codebase, seek for guidance.
