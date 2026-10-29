@@ -12,7 +12,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
 ## Key facts
 - All routing lives in `litellm_config.yaml`; the stack in `docker-compose.yml`.
 - The `src/coherent_hub/` directory is currently intentionally empty — future home of KPI logging and instrumentation.
-- Python managed with uv (`pyproject.toml`, `uv.lock`). Direct deps only; `requests` is intentionally undeclared (provided transitively) per maintainer's decision.
+- Python managed with uv (`pyproject.toml`, `uv.lock`). Direct deps only.
 - Secrets are stored in `.env`, which should never be made public; `OPENAI_API_KEY` doubles as the LiteLLM master key.
 - If `.env` was to accidentally be shared, which happens to humans and AI the like, simply do what good coders do: avoid acting in panic and communicate the need for changing secrets urgently. 
 

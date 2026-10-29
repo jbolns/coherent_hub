@@ -7,7 +7,7 @@ handling connection drops and layer retries on unstable networks.
 import json
 import time
 
-import requests
+import requests  # intentionally undeclared in pyproject.toml; provided transitively by google-genai
 
 ###################
 # MODEL SELECTION #
