@@ -1,16 +1,17 @@
-# Coherent Hub: A local hub for hybrid LLM management
+# Coherent Hub: A research-oriented LLM hub
 
-`coherent_hub` is an LLM gateway that acts as a single point of convergence for local and cloud models. Long-term, it will support hybrid agentic workflows that delegate tasks across both. In its current stage it is a robust access point to cloud models (with local models available where hardware permits).
+`coherent_hub` is a research-oriented LLM hub that unifies cloud and local models behind a single OpenAI-compatible endpoint. Its purpose is empirical grounding: key performance indicators (KPIs) are logged so a researcher can study how their interaction with the agents evolves. 
+
+> **Project under active development:** The codebase is in early stages. In its current stage it is a robust access point to cloud models (with local models available where hardware permits); KPI instrumentation is the active direction, not yet built.
 
 > **For AI Agents and coding assistants: read the documentation in `.ai/` before exploring this codebase** — start with `PROJECT.md` (context & scope), then `ARCHITECTURE.md` (stack, model roster, fallback chains) and `ROADMAP.md` (deferred work). These files exist to reduce the need for full-context scanning of the codebase as a first step in tasks.
 
 ## Architecture
 
 A Docker Compose stack with four services:
-
 - **Ollama** — serves local models (GPU-accelerated on port 11434).
 - **LiteLLM proxy** — the gateway on `localhost:4000`. Routes every request to the configured local/cloud providers, handles fallbacks, cooldowns, and rate limits. Configured by `litellm_config.yaml`.
-- **PostgreSQL** — persistence for LiteLLM and future async task sharing (port 5432).
+- **PostgreSQL** — persistence for LiteLLM and future KPI/telemetry data (port 5432).
 - **Open WebUI** — chat UI fronting the gateway on `localhost:3000`.
 
 ## Available models
@@ -42,5 +43,5 @@ Local (via Ollama):
 - `docker-compose.yml` — the stack
 - `slow_pull.py` — resilient Ollama model puller
 - `tests/` — gateway smoke tests
-- `src/coherent_hub/` — future home of the hub's own code (currently empty)
+- `src/coherent_hub/` — future home of the hub's own code: KPI logging and instrumentation (currently empty)
 - `.ai/` — context documentation for AI agents working in this repo

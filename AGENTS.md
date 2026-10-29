@@ -1,7 +1,6 @@
 # AGENTS.md
 
 AI agents: read the `.ai/` folder before doing anything else in this repository.
-
 - `.ai/PROJECT.md` — project context, long-term goal, current scope
 - `.ai/ARCHITECTURE.md` — services, model roster, fallback chains
 - `.ai/ROADMAP.md` — deferred work (check here before "fixing" something intentionally deferred)

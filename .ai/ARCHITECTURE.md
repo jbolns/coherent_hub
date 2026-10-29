@@ -6,7 +6,7 @@
 |---------|------|---------|
 | Ollama | 11434 | Local model serving (GPU-accelerated) |
 | LiteLLM | 4000 | Gateway — single OpenAI-compatible endpoint |
-| PostgreSQL | 5432 | Persistence for LiteLLM + future async tasks |
+| PostgreSQL | 5432 | Persistence for LiteLLM + future KPI/telemetry store |
 | Open WebUI | 3000 | Chat UI fronting the gateway |
 
 ## Model roster & roles
