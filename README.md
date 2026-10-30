@@ -1,6 +1,6 @@
 # Coherent Hub: A research-oriented LLM hub
 
-`coherent_hub` is a research-oriented LLM hub that unifies cloud and local models behind a single OpenAI-compatible endpoint. Its purpose is empirical grounding: key performance indicators (KPIs) are logged so a researcher can study how their interaction with the agents evolves. 
+`coherent_hub` is a research-oriented LLM hub that. Its purpose is empirical grounding: key performance indicators (KPIs) are logged so a researcher can study how their interaction with the agents evolves. 
 
 > **Project under active development:** The codebase is in early stages. In its current stage it is a robust access point to cloud models (with local models available where hardware permits); KPI instrumentation is the active direction, not yet built.
 

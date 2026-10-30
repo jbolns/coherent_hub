@@ -1,7 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "coherent-hub"
 version = "0.1.0"
+description = "Ambient telemetry hub quantifying Agent-Developer dissonance"
+readme = "README.md"
 requires-python = ">=3.10"
+authors = [
+    { name = "Developer" }
+]
+keywords = [
+    "llm-telemetry",
+    "developer-experience",
+    "git-reconciliation",
+    "ai-agents",
+    "observability",
+    "dissonance-metrics"
+]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Monitoring",
+]
 dependencies = [
     # Gateway & API
     "google-genai>=2.22.0",
@@ -13,10 +40,20 @@ dependencies = [
     "psycopg[binary]>=3.3.5",
     "sqlalchemy>=2.0.52",
 
+    # Git & Utilities
+    "GitPython>=3.1.40",
+
     # Env Management
     "pydantic>=2.13.5",
+    "pydantic-settings>=2.0.0",
     "python-dotenv>=1.2.3",
 ]
+
+[project.scripts]
+coherent-hub = "coherent_hub.main:main"
+
+[tool.uv]
+package = true
 
 [dependency-groups]
 dev = [
@@ -24,3 +61,53 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.6",
 ]
+
+[tool.deptry.per_rule_ignores]
+DEP002 = ["ipykernel", "ipympl", "ipython", "ipywidgets", "pandas", "numpy", "pywin32", "scipy"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.ruff]
+line-length = 100
+exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = [
+    "I",    # isort
+    "E",    # pycodestyle
+    "W",    # pycodestyle
+    "D",    # pydocstyle
+    "F",    # pyflakes
+    "PL",   # pylint
+    "NPY",  # numpy specific rules
+    "N",    # pep8-naming
+    "PERF", # perflint
+    "RUF",  # ruff specific rules
+    "UP",   # pyupgrade
+    "S",    # flake8-bandit
+]
+exclude = [
+    "__pycache__",
+    ".venv",
+    ".git",
+]
+ignore = [
+    "E501",     # Line length: default to [tool.ruff] settings
+    "B905",     # zip(): allow without "strict=True"
+    "D202",     # Allow blank-lines after function docstrings
+    "D203",     # incorrect-blank-line-before-class incompatible w. D211
+    "D213",     # multi-line-summary-second-line incompatible w. D212
+    "D407",     # Do not enforce numpy-style underlining in docstrings
+    "PERF203",  # Allow try-except within loop due to its role in error recovery for grapher
+    "PLR5501",  # Allow nested if-if/else-if for clarity in complex loops
+    "PLR0912",  # Allow nested if-if/else-if for clarity in complex loops
+    "PLR0913",  # Allow as many arguments in functions as desired
+    "PLR0915",  # Allow as many statements as needed
+    "PLR2004",  # Allow magic-value comparisons
+    "RUF015",   # Allow slicing first elements
+    "S311",     # Allow pseudo-random generators
+]
+
+[tool.ruff.format]
+docstring-code-format = true  # Format docstrings

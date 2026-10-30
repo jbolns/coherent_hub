@@ -41,9 +41,6 @@ def test_gateway_model_routing(gateway_client: OpenAI, model_alias: str):
         max_tokens=1024,
     )
 
-    # Optional print
-    # print(response)
-
     # Check response against expectations
     assert response.choices is not None and len(response.choices) > 0
     message_content = response.choices[0].message.content
