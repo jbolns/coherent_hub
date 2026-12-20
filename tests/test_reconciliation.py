@@ -34,11 +34,7 @@ def test_reconciliation_flow(tmp_path):
     repo.index.add(["main.py"])
     repo.index.commit("Fixed typo manually")
 
-    db_url = (
-        settings.database_url.get_secret_value()
-        if hasattr(settings.database_url, "get_secret_value")
-        else str(settings.database_url)
-    )
+    db_url = settings.resolved_database_url()
 
     try:
         # 2. Run reconciliation against the temp repo

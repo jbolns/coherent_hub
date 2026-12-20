@@ -10,3 +10,8 @@ The `.ai/` folder is the single source of truth for project context:
 - Use the information in the `.ai` folder to reduce the need for indiscriminate scanning of the codebase.
 - If your task modifies something in the codebase covered by documentation in the `.ai`, update any applicable files in the `.ai` folder.
 - If you find pre-existing conflicts between instructions in the `.ai` folder and the codebase, seek for guidance.
+
+# Workspace Structure Constraints
+- Do NOT create `build/`, `dist/`, `out/`, or any static bundling/compilation artifact folders.
+- Keep the workspace flat and minimal. 
+- Run or test code directly from source files using direct interpreters (e.g., `node`, `tsx`, `python`) or native browser-ready files (vanilla HTML/JS/CSS) without setting up production build steps.

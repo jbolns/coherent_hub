@@ -1,3 +1,5 @@
+"""Gateway routing checks against the local LiteLLM proxy."""
+
 import os
 
 import pytest
@@ -21,11 +23,11 @@ def gateway_client():
 @pytest.mark.parametrize(
     "model_alias",
     [
-        #"gemini-flash",
-        #"gemini-lite",
+        # "gemini-flash",
+        # "gemini-lite",
         "qwen2.5:14b",
         "qwen2.5-coder:14b",
-        "deepseek-coder-v2:16b"
+        "deepseek-coder-v2:16b",
     ],
 )
 def test_gateway_model_routing(gateway_client: OpenAI, model_alias: str):
@@ -46,6 +48,5 @@ def test_gateway_model_routing(gateway_client: OpenAI, model_alias: str):
     message_content = response.choices[0].message.content
     assert message_content is not None, f"Model '{model_alias}' returned None content."
     assert "OK" in message_content.upper(), (
-        f"Model '{model_alias}' failed to contain 'OK'. "
-        f"Received: '{message_content}'"
+        f"Model '{model_alias}' failed to contain 'OK'. Received: '{message_content}'"
     )

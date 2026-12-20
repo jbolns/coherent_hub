@@ -1,47 +1,90 @@
-# Architecture (for AI agents)
+# Architecture
 
-## Services & ports
+## Description
+`coherent_hub` runs as a localized Docker Compose stack. It routes LLM requests from diverse clients through a single unified gateway while persisting opt-in research telemetry.
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| Ollama | 11434 | Local model serving (GPU-accelerated) |
-| LiteLLM | 4000 | Gateway — single OpenAI-compatible endpoint |
-| PostgreSQL | 5432 | Persistence for LiteLLM + future KPI/telemetry store |
-| Open WebUI | 3000 | Chat UI fronting the gateway |
+## Infrastructure
+### Workflow
+```
+                ┌─────────────────────────────────────────┐
+                │ Client (Cline / Aider / Open WebUI)     │
+                └────────────────────┬────────────────────┘
+                                     │ HTTP (Port 4000)
+                                     v
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ Docker Stack (ollama-hub network)                                                │
+│                                                                                  │
+│  ┌──────────────────────┐  In-process   ┌─────────────────────────────────────┐  │
+│  │ LiteLLM Proxy        │──────────────>│ src/coherent_hub/telemetry.py       │  │
+│  │ (Port 4000)          │  Logger       │ (CoherentHubLogger)                 │  │
+│  └──────────┬───────────┘               └──────────────────┬──────────────────┘  │
+│             │                                              │                     │
+│    ┌────────┴─────────┐                                    │ Direct DB           │
+│    │                  │                                    │ Writes              │
+│    v                  v                                    v                     │
+│ ┌──────────────┐   ┌─────────────────┐                  ┌──────────────────────┐ │
+│ │ Ollama       │   │ Cloud Providers │                  │ PostgreSQL           │ │
+│ │ (Port 11434) │   │ (Gemini, etc.)  │                  │ (Port 5432)          │ │
+│ └──────────────┘   └─────────────────┘                  │ - LiteLLM tables     │ │
+│                                                         │ - ai_research schema │ │
+│                                                         └──────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
 
-## Model roster & roles
+### Stack Components
 
-**Cloud (Cline Pass):**
-- `cline-pass-kimi-k3`: architect & full repo context
-- `cline-pass-deepseek-v4-pro`: architect & complex algorithmic logic
-- `cline-pass-qwen3.8-max`: heavy-duty coder & complex agentic loops
-- `cline-pass-qwen3.7-plus`: balanced coder for standard daily tasks
-- `cline-pass-deepseek-v4.1-flash`: light model for quick iteration & file maintenance
+| Service | Container Port | Purpose |
+| :--- | :--- | :--- |
+| **Ollama** | `11434` | Local model execution (GPU-accelerated). |
+| **LiteLLM Proxy** | `4000` | Gateway & router exposing an OpenAI-compatible API. |
+| **PostgreSQL** | `5432` | Database housing LiteLLM proxy state and the `ai_research` KPI schema. |
+| **Open WebUI** | `3000` | Web chat interface for manual testing and prompt interaction. |
 
-**Cloud (Gemini):**
-- `gemini-flash`: architect & full repo context
-- `gemini-lite`: heavy-duty coder with relatively fast iteration
+## Routing & Model Fallbacks
+* **Source of Truth:** All model declarations, aliases, context windows, and fallback chains are defined **exclusively** in `litellm_config.yaml`.
+* **Agent Rule on Configuration:** Agents must **never** modify fallback chains, create arbitrary fallback routes, or hardcode model fallback logic in Python code or prompt directives. Any adjustment to model fallbacks belongs in `litellm_config.yaml`.
 
-**Local (Ollama):**
-- `qwen2.5:14b`, `qwen2.5-coder:14b`, `deepseek-coder-v2:16b` — assistive only (weak tool-calling)
+## Telemetry & KPI Pipeline
+Telemetry capture is **completely out-of-band** (zero overhead on the proxy request/response hot path) and **opt-in per request**.
 
-## Fallback chains
+```
+Request Header Check -> Whitelist Check -> Valid Stage Check -> Log to DB
+│                     │                     │                │
+├── Missing ──────────┼── Missing ──────────┼── Invalid ─────┴── Drop
+```
 
-**Gemini:**
-- `gemini-flash` → `gemini-lite` → `qwen2.5-coder:14b`
-- `gemini-lite` → `qwen2.5-coder:14b`
+### Opt-In Header Contract
+A request is ingested into the `ai_research` database **only** if it satisfies all three barrier checks:
+1. **Mandatory Headers Present:** The incoming request must carry all three metadata fields:
+   * **Via custom HTTP headers:** `X-Project`, `X-Research-Stage`, and `X-Session-ID`.
+   * **Via JSON metadata (scripts/probes):** `x-litellm-spend-logs-metadata: {"session_id": "...", "refactoring_stage": "...", "project": "..."}`
+2. **Project Whitelist:** The target `X-Project` must exist in `PARTICIPATING_PROJECTS` (loaded from `.env`). There is no default project fallback; unlisted or missing projects drop telemetry cleanly.
+3. **Valid Stage:** `X-Research-Stage` must match a configured stage in `VALID_RESEARCH_STAGES`.
 
-**Local:**
-- `qwen2.5:14b` → `qwen2.5-coder:14b`
-- `qwen2.5-coder:14b` ⇄ `deepseek-coder-v2:16b` (mutual fallback)
+### Active Ingestion Engines
+1. **Direct Proxy Callback (`CoherentHubLogger`):**
+   * Registered in `litellm_config.yaml` as an in-process callback (`coherent_hub.telemetry.coherent_hub_logger`).
+   * Runs inside the proxy container on request completion, capturing latency, token counts (including cache hits), model pricing/costs, tool call counts, and finish reasons directly into `ai_research.request_events` and rolling up `ai_research.research_sessions`.
+2. **Git Reconciliation (`coherent-hub reconcile`):**
+   * Scans repository commit history, flags agent commits (via prefix matching), and correlates commit sizes (`numstat`) with session telemetry.
 
-**Cline Pass:**
-- `kimi-k3` → `deepseek-v4-pro` → `qwen3.8-max` → `qwen3.7-plus` → `deepseek-v4.1-flash` → `gemini-lite`
+*(Note: Gateway spend-log offline sync is disabled. See `.ai/ROADMAP.md` items 6–7).*
 
-## Environment variables
+## Database Storage (`ai_research` Schema)
+PostgreSQL holds the `ai_research` schema alongside LiteLLM operational tables:
+* `request_events`: Raw log of each individual LLM request (`request_id` primary key).
+* `research_sessions`: Aggregated statistics rolled up strictly by `session_id`.
+* `repo_commits`: Git commit metrics linked by `commit_hash`.
+* `sync_state`: High-water mark state tracker.
 
-Required in `.env`:
-- `GEMINI_API_KEY` — Google AI Studio
-- `CLINE_PASS_API_KEY` — Cline Pass provider
-- `OPENAI_API_KEY` — doubles as LiteLLM master key
-- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` — database credentials
+Schema initialization and migrations are fully idempotent and executed via CLI: `uv run coherent-hub init-db`.
+
+## Operational & Container Quirks
+* **Bind-Mount Bytecode Trap:** `./src/coherent_hub` is mounted read-only (`:ro`) inside the `litellm` container. Standard code changes to Python telemetry logic require a container restart: 
+  ```bash
+  docker compose restart litellm
+  ```
+* **Environment Variable Resolution Trap:** `docker compose` evaluates `.env` key-value pairs only when containers are created. If you modify `.env` (such as editing PARTICIPATING_PROJECTS), a simple restart will not load the changes. You must force container recreation:
+  ```bash
+  docker compose up -d --force-recreate litellm
+  ```

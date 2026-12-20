@@ -1,24 +1,41 @@
-# Project Context (for AI agents)
+# Project context
 
-## What this is
+## Description
 A research-oriented LLM hub unifying cloud and local models behind a single OpenAI-compatible endpoint (LiteLLM proxy on localhost:4000). Built to log key performance indicators and support empirical study of the researcher's evolving interaction with LLM agents.
 
-## Long-term goal
+### Long-term goal
 Systematic KPI capture — per-model/agent performance, latency, cost, fallback/reliability events, routing and delegation patterns — persisted for longitudinal analysis, giving the researcher insight into how their relation with the agents evolves. Hybrid cloud+local mixing is considered valuable infrastructure, but not the headline goal itself. NOT built yet.
 
-## Current scope
-Robust access point to cloud models + task delegation to other cloud models. Local models exist but are assistive-only (weak tool-calling integration). KPI logging is not yet implemented.
+### Current scope
+Robust access point to cloud models + task delegation to other cloud models. Local models exist but are assistive-only (weak tool-calling integration). KPI capture is implemented for requests that opt in via the applicable headers (see below). Gateway spend-log sync exists but is inoperable — see `ROADMAP.md`. Analysis and reporting on the captured measurements are not built — see `ROADMAP.md`.
 
-## Key facts
-- All routing lives in `litellm_config.yaml`; the stack in `docker-compose.yml`.
-- The `src/coherent_hub/` directory is currently intentionally empty — future home of KPI logging and instrumentation.
-- Python managed with uv (`pyproject.toml`, `uv.lock`). Direct deps only.
-- Secrets are stored in `.env`, which should never be made public; `OPENAI_API_KEY` doubles as the LiteLLM master key.
-- If `.env` was to accidentally be shared, which happens to humans and AI the like, simply do what good coders do: avoid acting in panic and communicate the need for changing secrets urgently. 
+## Workspace Constraints & Rules
+- **No Artifact Folders:** Do NOT create `build/`, `dist/`, `out/`, or any static bundling/compilation artifact folders. 
+- **Direct Execution:** Keep the workspace flat, minimal, and run/test code directly from source using native interpreters (`python`, `pytest`).
+- **Early Stage Prototyping:** Favor clean, direct code over heavy abstraction or premature framework scaffolding.
 
-## Source of truth
-The `.ai/` folder is the single source of truth for project context:
-- If you have not yet read the `.ai` folder, do it before continuing any task.
-- Use the information in the `.ai` folder to reduce the need for indiscriminate scanning of the codebase.
-- If your task modifies something in the codebase covered by documentation in the `.ai`, update any applicable files in the `.ai` folder.
-- If you find pre-existing conflicts between instructions in the `.ai` folder and the codebase, seek for guidance.
+## Architecture & Code Map
+- **Gateway & Routing:** LiteLLM proxy (`localhost:4000`) configured via `litellm_config.yaml`.
+- **Infrastructure Stack:** Docker Compose (`docker-compose.yml`) running Ollama (`:11434`), PostgreSQL (`:5432`), LiteLLM (`:4000`), and Open WebUI (`:3000`).
+- **Core Package (`src/coherent_hub/`):**
+  - `config.py` & `telemetry.py`: LiteLLM custom logging callback for KPI capture.
+  - `reconcile.py`: Git history and diff reconciliation.
+  - `kpi/`: Database schema bootstrap (`schema.sql`), metrics sync, and storage.
+  - `main.py`: CLI command interface (`init-db`, `reconcile`).
+
+## Research Telemetry & KPI Capture
+- **Opt-in Only:** Telemetry records requests *only* when explicit client headers are passed:
+  - `X-Project`
+  - `X-Research-Stage`
+  - `X-Session-ID`
+- All three are mandatory. Omitting any header completely disables tracking for that request.
+- Repositories must match the `PARTICIPATING_PROJECTS` whitelist defined in `.env`.
+
+## Secrets & Configuration Notes
+- Stored in `.env` (never commit or expose).
+- `OPENAI_API_KEY` serves as the local **LiteLLM gateway master key** (bearer token), *not* an upstream OpenAI provider key. Upstream OpenAI calls use `OPENAI_PRIVATE_API_KEY`.
+
+## Source of Truth & Documentation Protocol
+- The `.ai/` directory is the single source of truth for architecture and specs (`ARCHITECTURE.md`, `ROADMAP.md`).
+- Read relevant `.ai/` files before starting non-trivial tasks to avoid full-repository context sweeps.
+- If your code changes system behavior or architecture, update the corresponding `.ai/` documentation.

@@ -81,6 +81,13 @@ model_list:
 # General settings
 litellm_settings:
   drop_params: true
+  # Coherent Hub research telemetry (KPI capture). The proxy resolves this dotted path
+  # against the config directory — /app/coherent_hub/telemetry.py, mounted from
+  # ./src/coherent_hub — and registers the module-level CustomLogger instance.
+  # Running in-process is what makes litellm_call_id equal the request_id written to
+  # LiteLLM_SpendLogs, so the gateway spend-log sync de-duplicates against these rows
+  # instead of double-counting them. See .ai/ARCHITECTURE.md § Telemetry & KPI pipeline.
+  callbacks: ["coherent_hub.telemetry.coherent_hub_logger"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

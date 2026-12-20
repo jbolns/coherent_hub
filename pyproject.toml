@@ -55,6 +55,10 @@ coherent-hub = "coherent_hub.main:main"
 [tool.uv]
 package = true
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",

@@ -2,131 +2,311 @@
 
 Hooks into LiteLLM success events to passively capture API requests, token usage,
 costs, timing, finish reasons, provider info, refactoring stage, and session metadata,
-persisting them directly into the `request_events` table while auto-bootstrapping
-and updating `research_sessions`.
+persisting them directly into `request_events` while auto-bootstrapping and updating
+`research_sessions`.
+
+The proxy registers the module-level `coherent_hub_logger` instance itself, via
+`litellm_settings.callbacks: coherent_hub.telemetry.coherent_hub_logger`; importing this
+module has no side effects. Host-side callers that want in-process capture (the CLI, the
+tests) register explicitly with `register_logger()`.
 """
 
+import asyncio
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Any
 
 import litellm
 import psycopg
 from litellm.integrations.custom_logger import CustomLogger
 
 from coherent_hub.config import settings
+from coherent_hub.kpi.schema import ensure_schema
+
+_SCHEMA_READY = False
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """Return value when it is a dictionary, otherwise return an empty dictionary."""
+    return value if isinstance(value, dict) else {}
+
+
+def _first_meaningful(*values: Any) -> Any:
+    """Return the first non-empty value."""
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, str):
+            if value.strip():
+                return value.strip()
+        else:
+            return value
+    return None
+
+
+def _is_blank(value: Any) -> bool:
+    """Return True when a metadata value carries no information.
+
+    The proxy injects empty placeholders for fields it never populated — notably
+    `standard_logging_object["session_id"]`, which is `""` unless
+    `litellm.request_correlation_in_logs` is enabled. Those placeholders must not
+    overwrite an explicit value the researcher supplied.
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    return False
+
+
+_NESTED_METADATA_KEYS = (
+    "spend_logs_metadata",
+    "requester_metadata",
+    "user_api_key_metadata",
+    "key_metadata",
+)
+
+# Metadata containers that hold the caller's raw request headers. LiteLLM keeps the
+# client's custom `x-` headers in `requester_custom_headers` and the full (auth-stripped)
+# header set in `headers`.
+_HEADER_CONTAINER_KEYS = ("requester_custom_headers", "headers")
+
+# The researcher configures these in Cline's "custom headers" field. LiteLLM does not fold
+# them into its own session chaining — its generic matcher is `^x-.+-session-id$`, which
+# requires a vendor segment such as `x-claude-code-session-id` — but it does preserve them
+# verbatim for logging, so they are read here instead.
+_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "session_id": ("x-session-id",),
+    "refactoring_stage": ("x-research-stage",),
+    "project": ("x-project",),
+}
+
+
+def _request_header_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Map the caller's plain request headers onto canonical metadata keys."""
+    standard_logging_object = _as_dict(kwargs.get("standard_logging_object"))
+    litellm_params = _as_dict(kwargs.get("litellm_params"))
+    containers = (
+        _as_dict(standard_logging_object.get("metadata")),
+        _as_dict(litellm_params.get("metadata")),
+    )
+
+    resolved: dict[str, Any] = {}
+    for container in containers:
+        for container_key in _HEADER_CONTAINER_KEYS:
+            headers = _as_dict(container.get(container_key))
+            normalized = {
+                str(name).lower(): value for name, value in headers.items() if isinstance(name, str)
+            }
+            for canonical, aliases in _HEADER_ALIASES.items():
+                for alias in aliases:
+                    value = normalized.get(alias)
+                    if isinstance(value, str) and value.strip():
+                        resolved.setdefault(canonical, value.strip())
+    return resolved
+
+
+def _extract_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Merge LiteLLM metadata from all known callback locations.
+
+    Values are resolved first-meaningful-wins. An explicit `spend_logs_metadata` entry
+    outranks the caller's plain request headers, which in turn fill in anything the proxy
+    left blank. Blank proxy placeholders never overwrite a meaningful value.
+    """
+    standard_logging_object = _as_dict(kwargs.get("standard_logging_object"))
+    litellm_params = _as_dict(kwargs.get("litellm_params"))
+    sources = [
+        _as_dict(standard_logging_object.get("metadata")),
+        standard_logging_object,
+        _as_dict(litellm_params.get("metadata")),
+        _as_dict(kwargs.get("metadata")),
+        _as_dict(kwargs.get("requester_metadata")),
+    ]
+
+    merged: dict[str, Any] = {}
+    for source in sources:
+        for key in _NESTED_METADATA_KEYS:
+            for nested_key, nested_value in _as_dict(source.get(key)).items():
+                if _is_blank(nested_value):
+                    continue
+                merged.setdefault(nested_key, nested_value)
+        for key, value in source.items():
+            # Never let a blank proxy placeholder clobber an explicit value already
+            # lifted out of `spend_logs_metadata`. `standard_logging_object["session_id"]`
+            # is "" unless request_correlation_in_logs is enabled, and letting it win
+            # would silently drop every request at the session barrier.
+            if _is_blank(value) and key in merged and not _is_blank(merged[key]):
+                continue
+            merged[key] = value
+
+    # The researcher's client headers (X-Session-ID / X-Research-Stage) fill in whatever
+    # the proxy did not supply. LiteLLM preserves them but never chains on them.
+    for key, value in _request_header_metadata(kwargs).items():
+        if key not in merged or _is_blank(merged[key]):
+            merged[key] = value
+    return merged
+
+
+def _usage_value(usage: Any, field: str) -> int:
+    """Extract an integer token field from object-like or dictionary-like usage data."""
+    if usage is None:
+        return 0
+
+    value = getattr(usage, field, None)
+    if value is None and isinstance(usage, dict):
+        value = usage.get(field)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _response_choice(response_obj: Any) -> Any:
+    """Return the first response choice when one is available."""
+    choices = getattr(response_obj, "choices", None)
+    if choices:
+        return choices[0]
+    return None
+
+
+def _milliseconds(start: Any, end: Any) -> int | None:
+    """Return elapsed milliseconds between two datetime values."""
+    if isinstance(start, datetime) and isinstance(end, datetime):
+        return int((end - start).total_seconds() * 1000)
+    return None
+
+
+def _ensure_aware(value: datetime) -> datetime:
+    """Return a timezone-aware datetime value."""
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _ensure_schema_once() -> None:
+    """Create the research schema on first use so callbacks self-initialize."""
+    global _SCHEMA_READY  # noqa: PLW0603
+    if _SCHEMA_READY:
+        return
+
+    ensure_schema()
+    _SCHEMA_READY = True
 
 
 class CoherentHubLogger(CustomLogger):
     """Custom LiteLLM logger that writes rich API telemetry to PostgreSQL."""
 
     def log_success_event(self, kwargs, response_obj, start_time, end_time):
-        """Capture successful synchronous LLM calls and saves telemetry."""
+        """Capture successful synchronous LLM calls and save telemetry."""
         try:
-            metadata = kwargs.get("metadata", {}) or {}
-            standard_logging_object = kwargs.get("standard_logging_object", {})
+            metadata = _extract_metadata(kwargs)
+            standard = _as_dict(kwargs.get("standard_logging_object"))
+            model_info = _as_dict(kwargs.get("model_info"))
 
-            # Extract session and project information
-            session_id = (
-                metadata.get("session_id")
-                or standard_logging_object.get("session_id")
-                or "default_session"
-            )
-            project = (
-                metadata.get("project")
-                or standard_logging_object.get("project")
-                or "default_project"
+            # No default. The project must be declared explicitly — via the X-Project
+            # header, spend_logs_metadata, or the virtual key's project alias. Falling
+            # back to DEFAULT_PROJECT here would silently attribute unrelated traffic to
+            # one project and make Barrier 1 unable to ever reject anything.
+            project = _first_meaningful(
+                metadata.get("project"),
+                metadata.get("project_name"),
+                metadata.get("user_api_key_project_alias"),
             )
 
-            # Filter out non-participating projects
-            if settings.participating_projects and project not in settings.participating_projects:
+            # Barrier 1: Project must be in the participating whitelist
+            if project not in settings.participating_projects:
                 return
 
-            refactoring_stage = (
-                metadata.get("stage") or metadata.get("refactoring_stage") or "baseline"
+            # Extract explicit headers (checking standard, metadata, and header keys)
+            explicit_session_id = _first_meaningful(
+                metadata.get("session_id"),
+                metadata.get("x-session-id"),
+                standard.get("session_id"),
+                standard.get("x-session-id"),
+            )
+            explicit_stage = _first_meaningful(
+                metadata.get("refactoring_stage"),
+                metadata.get("stage"),
+                metadata.get("x-research-stage"),
+                standard.get("refactoring_stage"),
+                standard.get("stage"),
             )
 
-            # Extract model and provider info
-            model = kwargs.get("model", "unknown-model")
-            provider = kwargs.get("custom_llm_provider") or (
-                model.split("/")[0] if "/" in model else "unknown"
+            # Barrier 2: Both optional headers must be present for participating projects
+            if not explicit_session_id or not explicit_stage:
+                return
+
+            stage = str(explicit_stage).strip().lower()
+            if stage not in settings.valid_research_stages:
+                return
+
+            session_id = str(explicit_session_id).strip()
+            timestamp = _ensure_aware(
+                end_time if isinstance(end_time, datetime) else datetime.now(timezone.utc)
+            )
+            request_id = _first_meaningful(
+                kwargs.get("litellm_call_id"),
+                standard.get("request_id"),
             )
 
-            # Exact model version/snapshot returned by provider if available
-            model_version = "unknown"
-            if response_obj and hasattr(response_obj, "model"):
-                model_version = response_obj.model
+            model = _first_meaningful(kwargs.get("model"), metadata.get("model"), "unknown-model")
+            provider = _first_meaningful(
+                kwargs.get("custom_llm_provider"),
+                metadata.get("custom_llm_provider"),
+                model.split("/")[0] if "/" in str(model) else None,
+                "unknown",
+            )
+            model_version = _first_meaningful(
+                getattr(response_obj, "model", None),
+                model_info.get("model"),
+                model,
+            )
 
-            # Extract finish reason and tool call counts safely
-            finish_reason = "unknown"
+            choice = _response_choice(response_obj)
+            finish_reason = _first_meaningful(getattr(choice, "finish_reason", None), "unknown")
             tool_calls_count = 0
-            if response_obj and hasattr(response_obj, "choices") and response_obj.choices:
-                first_choice = response_obj.choices[0]
-                finish_reason = getattr(first_choice, "finish_reason", "unknown") or "unknown"
-                message = getattr(first_choice, "message", None)
-                if message and hasattr(message, "tool_calls") and message.tool_calls:
-                    tool_calls_count = len(message.tool_calls)
+            message = getattr(choice, "message", None)
+            tool_calls = getattr(message, "tool_calls", None)
+            if tool_calls:
+                tool_calls_count = len(tool_calls)
 
-            # Extract token usage and caching details
-            usage = getattr(response_obj, "usage", {}) if response_obj else {}
-            prompt_tokens = getattr(usage, "prompt_tokens", 0) or usage.get("prompt_tokens", 0)
-            completion_tokens = getattr(usage, "completion_tokens", 0) or usage.get(
-                "completion_tokens", 0
-            )
-            total_tokens = prompt_tokens + completion_tokens
+            usage = getattr(response_obj, "usage", None)
+            prompt_tokens = _usage_value(usage, "prompt_tokens")
+            completion_tokens = _usage_value(usage, "completion_tokens")
+            total_tokens = _usage_value(usage, "total_tokens") or prompt_tokens + completion_tokens
 
-            # Prompt caching metrics (if supported by provider payload)
-            cache_read_tokens = 0
-            cache_write_tokens = 0
-            prompt_tokens_details = getattr(usage, "prompt_tokens_details", None)
-            if prompt_tokens_details:
-                cache_read_tokens = getattr(prompt_tokens_details, "cached_tokens", 0) or 0
+            prompt_details = getattr(usage, "prompt_tokens_details", None)
+            cache_read_tokens = _usage_value(prompt_details, "cached_tokens")
+            cache_write_tokens = _usage_value(prompt_details, "cache_creation_input_tokens")
 
-            # Compute or extract cost
-            cost = kwargs.get("response_cost", 0.0)
-            if not cost and response_obj:
-                try:
-                    cost = litellm.completion_cost(completion_response=response_obj)
-                except (ValueError, AttributeError, KeyError, TypeError):
-                    cost = 0.0
+            cost = _first_meaningful(kwargs.get("response_cost"), 0.0)
+            if not cost:
+                hidden_params = _as_dict(getattr(response_obj, "_hidden_params", None))
+                cost = _first_meaningful(hidden_params.get("response_cost"), 0.0)
 
-            # Calculate latency in milliseconds
-            latency_ms = 0
-            if start_time and end_time:
-                latency_ms = int((end_time - start_time).total_seconds() * 1000)
+            latency_ms = _milliseconds(start_time, end_time)
+            ttft_ms = _milliseconds(start_time, kwargs.get("completion_start_time"))
 
-            # TTFT (Time-to-First-Token) if logged by LiteLLM streaming metrics
-            ttft_ms = metadata.get("ttft_ms") or kwargs.get("ttft_ms")
-
-            # Timestamp selection
-            target_time = end_time or start_time
-            timestamp = (
-                datetime.fromtimestamp(
-                    target_time.timestamp(), tz=datetime.now().astimezone().tzinfo
-                )
-                if target_time
-                else datetime.now(tz=datetime.now().astimezone().tzinfo)
-            )
-
-            db_url = (
-                settings.database_url.get_secret_value()
-                if hasattr(settings.database_url, "get_secret_value")
-                else str(settings.database_url)
-            )
-
-            with psycopg.connect(db_url) as conn, conn.cursor() as cur:
-                # 1. Insert individual request event with refactoring stage
+            _ensure_schema_once()
+            with psycopg.connect(settings.resolved_database_url()) as conn, conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO ai_research.request_events
-                        (session_id, project, refactoring_stage, provider, model, model_version, finish_reason,
-                         prompt_tokens, completion_tokens, total_tokens, cache_read_tokens,
-                         cache_write_tokens, cost_usd, latency_ms, ttft_ms, tool_calls_count, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                    INSERT INTO ai_research.request_events (
+                        request_id, source, session_id, project, refactoring_stage, provider,
+                        model, model_version, finish_reason, prompt_tokens, completion_tokens,
+                        total_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+                        latency_ms, ttft_ms, tool_calls_count, created_at
+                    )
+                    VALUES (
+                        %s, 'direct_callback', %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    )
+                    ON CONFLICT (request_id) DO NOTHING
+                    RETURNING event_id;
                     """,
                     (
+                        request_id,
                         session_id,
                         project,
-                        refactoring_stage,
+                        stage,
                         provider,
                         model,
                         model_version,
@@ -143,16 +323,27 @@ class CoherentHubLogger(CustomLogger):
                         timestamp,
                     ),
                 )
+                if cur.fetchone() is None:
+                    return
 
-                # 2. Auto-bootstrap or update session aggregate
                 cur.execute(
                     """
-                    INSERT INTO ai_research.research_sessions
-                        (session_id, project, refactoring_stage, first_seen, last_seen, total_requests, total_tokens, total_cost_usd)
+                    INSERT INTO ai_research.research_sessions (
+                        session_id, project, refactoring_stage, first_seen, last_seen,
+                        total_requests, total_tokens, total_cost_usd
+                    )
                     VALUES (%s, %s, %s, %s, %s, 1, %s, %s)
                     ON CONFLICT (session_id) DO UPDATE SET
-                        last_seen = GREATEST(ai_research.research_sessions.last_seen, EXCLUDED.last_seen),
-                        first_seen = LEAST(ai_research.research_sessions.first_seen, EXCLUDED.first_seen),
+                        project = EXCLUDED.project,
+                        refactoring_stage = EXCLUDED.refactoring_stage,
+                        last_seen = GREATEST(
+                            ai_research.research_sessions.last_seen,
+                            EXCLUDED.last_seen
+                        ),
+                        first_seen = LEAST(
+                            ai_research.research_sessions.first_seen,
+                            EXCLUDED.first_seen
+                        ),
                         total_requests = ai_research.research_sessions.total_requests + 1,
                         total_tokens = ai_research.research_sessions.total_tokens + EXCLUDED.total_tokens,
                         total_cost_usd = ai_research.research_sessions.total_cost_usd + EXCLUDED.total_cost_usd;
@@ -160,7 +351,7 @@ class CoherentHubLogger(CustomLogger):
                     (
                         session_id,
                         project,
-                        refactoring_stage,
+                        stage,
                         timestamp,
                         timestamp,
                         total_tokens,
@@ -168,14 +359,34 @@ class CoherentHubLogger(CustomLogger):
                     ),
                 )
                 conn.commit()
-        except (psycopg.Error, ValueError, AttributeError, KeyError, TypeError) as e:
+        except (psycopg.Error, ValueError, AttributeError, KeyError, TypeError, RuntimeError) as e:
             print(f"CoherentHubLogger error on success event: {e}", file=sys.stderr)
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
-        """Capture successful asynchronous LLM calls (acompletion)."""
-        self.log_success_event(kwargs, response_obj, start_time, end_time)
+        """Capture successful asynchronous LLM calls without blocking the event loop."""
+        await asyncio.to_thread(
+            self.log_success_event,
+            kwargs,
+            response_obj,
+            start_time,
+            end_time,
+        )
 
 
-# Initialize and register the custom logger globally when imported
-_hub_logger = CoherentHubLogger()
-litellm.callbacks = [_hub_logger]
+coherent_hub_logger = CoherentHubLogger()
+
+
+def register_logger(logger: CoherentHubLogger | None = None) -> CoherentHubLogger:
+    """Append a CoherentHubLogger to LiteLLM callbacks without replacing other callbacks."""
+    callbacks = list(getattr(litellm, "callbacks", None) or [])
+    registered = next(
+        (callback for callback in callbacks if isinstance(callback, CoherentHubLogger)),
+        None,
+    )
+    if registered is not None:
+        return registered
+
+    target = logger or coherent_hub_logger
+    callbacks.append(target)
+    litellm.callbacks = callbacks
+    return target

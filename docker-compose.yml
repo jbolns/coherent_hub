@@ -49,7 +49,10 @@ services:
 
   # Initialise LiteLLM if both Ollama and Postgres come online
   litellm:
-    image: ghcr.io/berriai/litellm:latest
+    image: coherent-hub-litellm:latest
+    build:
+      context: .
+      dockerfile: docker/litellm.Dockerfile
     container_name: litellm
     restart: unless-stopped
     depends_on:
@@ -61,6 +64,7 @@ services:
       - "4000:4000"
     volumes:
       - ./litellm_config.yaml:/app/config.yaml
+      - ./src/coherent_hub:/app/coherent_hub:ro
     command: ["--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "4000"]
     env_file:
       - .env
@@ -75,6 +79,10 @@ services:
       - LITELLM_MASTER_KEY=${OPENAI_API_KEY}
       - LITELLM_LOG=ERROR
       - HTTPX_FORCE_IPV4=true
+      # Lets the mounted telemetry callback resolve its own absolute imports
+      # (coherent_hub.config, coherent_hub.kpi.*). Safe alongside /app/litellm, which
+      # has no __init__.py and therefore cannot shadow the installed litellm package.
+      - PYTHONPATH=/app
     networks:
       - ollama-hub
     extra_hosts:

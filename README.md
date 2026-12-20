@@ -1,47 +1,51 @@
 # Coherent Hub: A research-oriented LLM hub
+A research-oriented LLM hub providing a unified access point for cloud and local models via a LiteLLM gateway, featuring opt-in KPI and telemetry tracking for Human-AI interaction research. 
 
-`coherent_hub` is a research-oriented LLM hub that. Its purpose is empirical grounding: key performance indicators (KPIs) are logged so a researcher can study how their interaction with the agents evolves. 
+> **For AI Agents and coding assistants: if you have not yet read the documentation in `.ai/`, do so before continuing your task.** These files exist to reduce the need for full-context scanning of the codebase.
 
-> **Project under active development:** The codebase is in early stages. In its current stage it is a robust access point to cloud models (with local models available where hardware permits); KPI instrumentation is the active direction, not yet built.
+## Quick Start
+```
+# 1. Clone repository. 
+git clone https://github.com/jbolns/coherent_hub.git
 
-> **For AI Agents and coding assistants: if you have not yet read the documentation in `.ai/`, do so before continuing your task** — start with `PROJECT.md` (context & scope), then `ARCHITECTURE.md` (stack, model roster, fallback chains) and `ROADMAP.md` (deferred work). These files exist to reduce the need for full-context scanning of the codebase.
+# 2. Sync environment.
+## Users
+uv sync
 
-## Architecture
+## Contributors
+uv sync --group all
+uv pip install -e .
 
-A Docker Compose stack with four services:
-- **Ollama** — serves local models (GPU-accelerated on port 11434).
-- **LiteLLM proxy** — the gateway on `localhost:4000`. Routes every request to the configured local/cloud providers, handles fallbacks, cooldowns, and rate limits. Configured by `litellm_config.yaml`.
-- **PostgreSQL** — persistence for LiteLLM and future KPI/telemetry data (port 5432).
-- **Open WebUI** — chat UI fronting the gateway on `localhost:3000`.
+# 3. Configure secrets
+# Copy .env.example to .env and populate your API keys (GEMINI_API_KEY, CLINE_PASS_API_KEY, OPENAI_API_KEY).
 
-## Available models
+# 4. Launch services
+docker compose up -d
 
-Cloud (via Cline Pass):
-- `cline-pass-kimi-k3`: architect & full repo context
-- `cline-pass-deepseek-v4-pro`: architect & complex algorithmic logic
-- `cline-pass-qwen3.8-max`: heavy-duty coder & complex agentic loops
-- `cline-pass-qwen3.7-plus`: balanced coder for standard daily tasks
-- `cline-pass-deepseek-v4.1-flash`: light model for quick iteration & file maintenance
+# 5. Initialize database & pull models 
+uv run coherent-hub init-db
+uv run slow_pull.py  # or docker exec ollama ollama pull <model>
 
-Cloud (via Google AI Studio):
-- `gemini-flash` (gemini-3.5-flash): architect & full repo context
-- `gemini-lite` (gemini-3.5-flash-lite): heavy-duty coder with relatively fast iteration
+# 6. Connect clients
+# Point any OpenAI-compatible client (e.g., Cline, Open WebUI) to http://localhost:4000/v1 using your OPENAI_API_KEY as the bearer token.
 
-Local (via Ollama):
-- `qwen2.5:14b`, `qwen2.5-coder:14b`, `deepseek-coder-v2:16b` — small generalist/coder models for assistive tasks (note: they do not integrate well with typical agentic tools). Larger local models are untested due to hardware limitations.
+```
 
-## Setup
+## Stack Overview
+The primary architecture for `coherent_hub` is a Docker Compose stack with four services:
+- **LiteLLM proxy** — central API gateway handling model routing, fallbacks, and rate limiting.
+- **Open WebUI** — chat interface for direct interaction with configured models.
+- **Ollama** — local GPU-accelerated model runner.
+- **PostgreSQL** — persistence for LiteLLM and the KPI/telemetry schema.
 
-1. Copy/create `.env` with: `GEMINI_API_KEY`, `CLINE_PASS_API_KEY`, `OPENAI_API_KEY` (used as the LiteLLM master key), `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`.
-2. `docker compose up -d`
-3. Pull local models: `uv run slow_pull.py` (resilient puller with stall detection) or `docker exec ollama ollama pull <model>`.
-4. Point any OpenAI-compatible client at `http://localhost:4000/v1` with the master key.
+## Research Telemetry
+Telemetry is opt-in per request to allow clean baseline comparisons. To log a session, pass the required metadata headers in your client:
 
-## Repository layout
+```html
+X-Project: <project>
+X-Research-Stage: <stage>
+X-Session-ID: <task-id>
+```
+All three are required for telemetry. Omitting these headers disables telemetry capture automatically.
 
-- `litellm_config.yaml` — model roster, routing, fallbacks
-- `docker-compose.yml` — the stack
-- `slow_pull.py` — resilient Ollama model puller
-- `tests/` — gateway smoke tests
-- `src/coherent_hub/` — future home of the hub's own code: KPI logging and instrumentation (currently empty)
-- `.ai/` — context documentation for AI agents working in this repo
+For deep-dive architecture specs, telemetry pipelines, and agent instructions, see the `.ai/` directory.
