@@ -17,7 +17,7 @@ uv sync --group all
 uv pip install -e .
 
 # 3. Configure secrets
-# Copy .env.example to .env and populate your API keys (GEMINI_API_KEY, CLINE_PASS_API_KEY, OPENAI_API_KEY).
+# Copy .env.example to .env and populate your API keys (GEMINI_API_KEY, CLINE_PASS_API_KEY, LITELLM_API_KEY).
 
 # 4. Launch services
 docker compose up -d
@@ -27,7 +27,8 @@ uv run coherent-hub init-db
 uv run slow_pull.py  # or docker exec ollama ollama pull <model>
 
 # 6. Connect clients
-# Point any OpenAI-compatible client (e.g., Cline, Open WebUI) to http://localhost:4000/v1 using your OPENAI_API_KEY as the bearer token.
+# Point any OpenAI-compatible client (e.g., Cline, Open WebUI) to http://localhost:4000/v1 using your LITELLM_API_KEY as the bearer token.
+# OpenCode's native LiteLLM provider reads LITELLM_BASE_URL and LITELLM_API_KEY directly.
 
 ```
 

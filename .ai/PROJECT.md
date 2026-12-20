@@ -33,7 +33,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
 
 ## Secrets & Configuration Notes
 - Stored in `.env` (never commit or expose).
-- `OPENAI_API_KEY` serves as the local **LiteLLM gateway master key** (bearer token), *not* an upstream OpenAI provider key. Upstream OpenAI calls use `OPENAI_PRIVATE_API_KEY`.
+- `LITELLM_API_KEY` serves as the local **LiteLLM gateway master key** (bearer token), *not* an upstream OpenAI provider key. It matches OpenCode's native LiteLLM provider environment variables alongside `LITELLM_BASE_URL`. Upstream OpenAI calls use `OPENAI_PRIVATE_API_KEY`.
 
 ## Source of Truth & Documentation Protocol
 - The `.ai/` directory is the single source of truth for architecture and specs (`ARCHITECTURE.md`, `ROADMAP.md`).

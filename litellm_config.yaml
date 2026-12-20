@@ -90,7 +90,7 @@ litellm_settings:
   callbacks: ["coherent_hub.telemetry.coherent_hub_logger"]
 
 general_settings:
-  master_key: os.environ/LITELLM_MASTER_KEY
+  master_key: os.environ/LITELLM_API_KEY
 
 # Router behaviour: cooldowns and fallback chains between model groups
 router_settings:

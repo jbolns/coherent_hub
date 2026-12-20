@@ -13,9 +13,10 @@ load_dotenv(override=True)
 @pytest.fixture(scope="session")
 def gateway_client():
     """Shared client pointing to the local LiteLLM gateway."""
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("LITELLM_API_KEY")
+    base_url = os.getenv("LITELLM_BASE_URL", "http://localhost:4000/v1")
     return OpenAI(
-        base_url="http://localhost:4000/v1",
+        base_url=base_url,
         api_key=api_key,
     )
 
