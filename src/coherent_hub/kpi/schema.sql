@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS ai_research.request_events (
     event_id SERIAL PRIMARY KEY,
     request_id TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'gateway_sync',
-    session_id VARCHAR(255) NOT NULL,
+    branch_id VARCHAR(255) NOT NULL,
     project VARCHAR(255) NOT NULL,
     refactoring_stage VARCHAR(100) NOT NULL DEFAULT 'baseline',
     provider VARCHAR(50),
@@ -34,8 +34,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS request_events_request_id_key
 CREATE INDEX IF NOT EXISTS request_events_created_at_idx
     ON ai_research.request_events (created_at);
 
-CREATE INDEX IF NOT EXISTS request_events_session_idx
-    ON ai_research.request_events (session_id);
+CREATE INDEX IF NOT EXISTS request_events_branch_idx
+    ON ai_research.request_events (branch_id);
 
 CREATE INDEX IF NOT EXISTS request_events_project_idx
     ON ai_research.request_events (project);
@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS request_events_stage_idx
 -- 2. AUTOMATED SESSION ROLLUPS (Cumulative task-level aggregate)
 CREATE TABLE
     IF NOT EXISTS ai_research.research_sessions (
-        session_id text NOT NULL,
+        branch_id text NOT NULL,
         project text NOT NULL,
         refactoring_stage text NOT NULL DEFAULT 'baseline',
         -- Cumulative human dissonance metrics across *all* commits in this session
@@ -57,7 +57,7 @@ CREATE TABLE
         total_requests integer NOT NULL DEFAULT 0,
         total_tokens bigint NOT NULL DEFAULT 0,
         total_cost_usd double precision NOT NULL DEFAULT 0,
-        PRIMARY KEY (project, session_id)
+        PRIMARY KEY (project, branch_id)
     );
 
 CREATE INDEX IF NOT EXISTS research_sessions_project_idx ON ai_research.research_sessions (project);
@@ -65,19 +65,16 @@ CREATE INDEX IF NOT EXISTS research_sessions_project_idx ON ai_research.research
 -- 3. REPOSITORY GIT ACTIVITY (Passively extracted and categorized by reconcile)
 CREATE TABLE IF NOT EXISTS ai_research.repo_commits (
     project text NOT NULL,
-    stage text NOT NULL,
-    branch text NOT NULL,
+    branch_id text NOT NULL,
     commit_hash text NOT NULL,
     committed_at timestamptz,
     is_agent boolean NOT NULL DEFAULT false,
     lines_added integer NOT NULL DEFAULT 0,
     lines_deleted integer NOT NULL DEFAULT 0,
-    PRIMARY KEY (project, branch, commit_hash)
+    PRIMARY KEY (project, branch_id, commit_hash)
 );
 
 CREATE INDEX IF NOT EXISTS repo_commits_project_idx ON ai_research.repo_commits (project);
-
-CREATE INDEX IF NOT EXISTS repo_commits_stage_idx ON ai_research.repo_commits (stage);
 
 -- 4. WATERMARKS FOR IDEMPOTENT INCREMENTAL SYNC (Internal hub state)
 CREATE TABLE IF NOT EXISTS ai_research.sync_state (

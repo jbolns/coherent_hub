@@ -17,7 +17,7 @@ _REQUIRED_COLUMNS: dict[str, set[str]] = {
     "request_events": {
         "request_id",
         "source",
-        "session_id",
+        "branch_id",
         "project",
         "refactoring_stage",
         "provider",
@@ -31,7 +31,7 @@ _REQUIRED_COLUMNS: dict[str, set[str]] = {
         "created_at",
     },
     "research_sessions": {
-        "session_id",
+        "branch_id",
         "project",
         "refactoring_stage",
         "total_requests",
@@ -40,8 +40,7 @@ _REQUIRED_COLUMNS: dict[str, set[str]] = {
     },
     "repo_commits": {
         "project",
-        "stage",
-        "branch",
+        "branch_id",
         "commit_hash",
         "is_agent",
         "lines_added",
@@ -65,6 +64,62 @@ def _legacy_schema_name(schema: str) -> str:
     return f"{schema}_legacy"
 
 
+def _pre_schema_migrations(schema: str) -> tuple[str, ...]:
+    """Return column/index renames that must run before the schema SQL."""
+    return (
+        f"""DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{schema}'
+          AND table_name = 'request_events'
+          AND column_name = 'session_id'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{schema}'
+          AND table_name = 'request_events'
+          AND column_name = 'branch_id'
+    ) THEN
+        ALTER TABLE {schema}.request_events RENAME COLUMN session_id TO branch_id;
+    END IF;
+END $$;""",  # noqa: S608
+        f"""DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{schema}'
+          AND table_name = 'research_sessions'
+          AND column_name = 'session_id'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{schema}'
+          AND table_name = 'research_sessions'
+          AND column_name = 'branch_id'
+    ) THEN
+        ALTER TABLE {schema}.research_sessions RENAME COLUMN session_id TO branch_id;
+    END IF;
+END $$;""",  # noqa: S608
+        f"""DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{schema}'
+          AND table_name = 'repo_commits'
+          AND column_name = 'branch'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{schema}'
+          AND table_name = 'repo_commits'
+          AND column_name = 'branch_id'
+    ) THEN
+        ALTER TABLE {schema}.repo_commits RENAME COLUMN branch TO branch_id;
+    END IF;
+END $$;""",  # noqa: S608
+        f"DROP INDEX IF EXISTS {schema}.request_events_session_idx",
+        f"DROP INDEX IF EXISTS {schema}.research_sessions_project_session_key",
+    )
+
+
 def _additive_migrations(schema: str) -> tuple[str, ...]:
     """Return idempotent additive migrations for the configured research schema."""
     return (
@@ -83,8 +138,11 @@ def _additive_migrations(schema: str) -> tuple[str, ...]:
         "ADD COLUMN IF NOT EXISTS ttft_ms INTEGER",
         f"CREATE UNIQUE INDEX IF NOT EXISTS request_events_request_id_key "
         f"ON {schema}.request_events (request_id)",
+        f"ALTER TABLE {schema}.request_events "
+        "ALTER COLUMN request_id SET NOT NULL",
         f"ALTER TABLE {schema}.repo_commits "
         "ADD COLUMN IF NOT EXISTS committed_at TIMESTAMPTZ",
+        f"ALTER TABLE {schema}.repo_commits DROP COLUMN IF EXISTS stage",
         f"ALTER TABLE {schema}.research_sessions "
         "DROP COLUMN IF EXISTS first_seen",
         f"ALTER TABLE {schema}.research_sessions "
@@ -104,12 +162,12 @@ BEGIN
     WHERE c.conrelid = '{schema}.research_sessions'::regclass
       AND c.contype = 'p'
     GROUP BY c.conname;
-    IF pk_cols = ARRAY['session_id'] THEN
+    IF pk_cols = ARRAY['branch_id'] THEN
         EXECUTE format('ALTER TABLE {schema}.research_sessions DROP CONSTRAINT %I', pk_name);
     END IF;
 END $$;""",  # noqa: S608
-        f"CREATE UNIQUE INDEX IF NOT EXISTS research_sessions_project_session_key "
-        f"ON {schema}.research_sessions (project, session_id)",
+        f"CREATE UNIQUE INDEX IF NOT EXISTS research_sessions_project_branch_key "
+        f"ON {schema}.research_sessions (project, branch_id)",
         f"""DO $$
 DECLARE
     pk_name text;
@@ -128,7 +186,7 @@ BEGIN
     END IF;
 END $$;""",  # noqa: S608
         f"CREATE UNIQUE INDEX IF NOT EXISTS repo_commits_project_branch_commit_key "
-        f"ON {schema}.repo_commits (project, branch, commit_hash)",
+        f"ON {schema}.repo_commits (project, branch_id, commit_hash)",
     )
 
 
@@ -207,6 +265,9 @@ def ensure_schema(database_url: str | None = None) -> None:
 
     with psycopg.connect(url) as conn:
         with conn.transaction():
+            with conn.cursor() as cur:
+                for migration in _pre_schema_migrations(schema):
+                    cur.execute(migration)
             _prepare_current_schema(conn, schema)
             with conn.cursor() as cur:
                 cur.execute(sql)

@@ -28,6 +28,12 @@ def main():
         type=str,
         help="Path to the target Git repository.",
     )
+    reconcile_parser.add_argument(
+        "--project",
+        type=str,
+        default=None,
+        help="Project name to record (defaults to the repository directory name).",
+    )
 
     subparsers.add_parser(
         "init-db",
@@ -48,7 +54,7 @@ def main():
     args = parser.parse_args()
 
     if args.command == "reconcile":
-        processed = reconcile_repo(args.repo_path)
+        processed = reconcile_repo(args.repo_path, project=args.project)
         print(f"Reconciled {processed} commits.")
     elif args.command == "init-db":
         ensure_schema()

@@ -78,9 +78,9 @@ _HEADER_CONTAINER_KEYS = ("requester_custom_headers", "headers")
 # — its generic matcher is `^x-.+-session-id$`, which requires a vendor segment such as
 # `x-<vendor>-session-id` — but it does preserve them verbatim for logging, so they are
 # read here instead. `x-branch-id` carries the manually maintained branch/task slug and
-# is the ONLY session identity: the headers act as a strict on/off switch,
+# is the ONLY branch identity: the headers act as a strict on/off switch,
 # conversation-level ids chained by the gateway are ignored, and
-# `research_sessions.session_id` joins directly against `repo_commits.branch`.
+# `research_sessions.branch_id` joins directly against `repo_commits.branch_id`.
 _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "branch_id": ("x-branch-id",),
     "refactoring_stage": ("x-research-stage",),
@@ -222,13 +222,13 @@ class CoherentHubLogger(CustomLogger):
             if project not in settings.participating_projects:
                 return
 
-            # The session identity comes exclusively from X-Branch-ID (or the spend-logs
+            # The branch identity comes exclusively from X-Branch-ID (or the spend-logs
             # `branch_id` key). Conversation-level ids that the gateway chains from
             # vendor `x-*-session-id` headers are deliberately NOT consulted: the
             # contract headers act as a strict on/off switch, and one research session
-            # spans one branch lifecycle so that `research_sessions.session_id` joins
-            # directly against `repo_commits.branch`.
-            explicit_session_id = _first_meaningful(
+            # spans one branch lifecycle so that `research_sessions.branch_id` joins
+            # directly against `repo_commits.branch_id`.
+            explicit_branch_id = _first_meaningful(
                 metadata.get("branch_id"),
                 metadata.get("x-branch-id"),
             )
@@ -241,14 +241,14 @@ class CoherentHubLogger(CustomLogger):
             )
 
             # Barrier 2: Branch and stage must both be present for participating projects
-            if not explicit_session_id or not explicit_stage:
+            if not explicit_branch_id or not explicit_stage:
                 return
 
             stage = str(explicit_stage).strip().lower()
             if stage not in settings.valid_research_stages:
                 return
 
-            session_id = str(explicit_session_id).strip()
+            branch_id = str(explicit_branch_id).strip()
             timestamp = _ensure_aware(
                 end_time if isinstance(end_time, datetime) else datetime.now(timezone.utc)
             )
@@ -314,7 +314,7 @@ class CoherentHubLogger(CustomLogger):
                 cur.execute(
                     f"""
                     INSERT INTO {schema}.request_events (
-                        request_id, source, session_id, project, refactoring_stage, provider,
+                        request_id, source, branch_id, project, refactoring_stage, provider,
                         model, model_version, finish_reason, prompt_tokens, completion_tokens,
                         total_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
                         latency_ms, ttft_ms, tool_calls_count, created_at
@@ -328,7 +328,7 @@ class CoherentHubLogger(CustomLogger):
                     """,  # noqa: S608
                     (
                         request_id,
-                        session_id,
+                        branch_id,
                         project,
                         stage,
                         provider,
@@ -353,18 +353,18 @@ class CoherentHubLogger(CustomLogger):
                 cur.execute(
                     f"""
                     INSERT INTO {schema}.research_sessions (
-                        session_id, project, refactoring_stage,
+                        branch_id, project, refactoring_stage,
                         total_requests, total_tokens, total_cost_usd
                     )
                     VALUES (%s, %s, %s, 1, %s, %s)
-                    ON CONFLICT (project, session_id) DO UPDATE SET
+                    ON CONFLICT (project, branch_id) DO UPDATE SET
                         refactoring_stage = EXCLUDED.refactoring_stage,
                         total_requests = {schema}.research_sessions.total_requests + 1,
                         total_tokens = {schema}.research_sessions.total_tokens + EXCLUDED.total_tokens,
                         total_cost_usd = {schema}.research_sessions.total_cost_usd + EXCLUDED.total_cost_usd;
                     """,  # noqa: S608
                     (
-                        session_id,
+                        branch_id,
                         project,
                         stage,
                         total_tokens,

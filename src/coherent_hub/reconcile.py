@@ -13,26 +13,16 @@ _EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 _UPSERT_SQL = """
 INSERT INTO {schema}.repo_commits (
-    project, stage, branch, commit_hash, committed_at, is_agent,
+    project, branch_id, commit_hash, committed_at, is_agent,
     lines_added, lines_deleted
 )
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-ON CONFLICT (project, branch, commit_hash) DO UPDATE SET
-    stage = EXCLUDED.stage,
+VALUES (%s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (project, branch_id, commit_hash) DO UPDATE SET
     committed_at = EXCLUDED.committed_at,
     is_agent = EXCLUDED.is_agent,
     lines_added = EXCLUDED.lines_added,
     lines_deleted = EXCLUDED.lines_deleted;
 """
-
-
-def _stage_for_branch(branch: str) -> str:
-    """Return the research stage inferred passively from a branch name."""
-    normalized = branch.lower()
-    for stage in settings.valid_research_stages:
-        if stage in normalized:
-            return stage
-    return settings.default_stage
 
 
 def _is_agent_commit(commit) -> bool:
@@ -76,17 +66,26 @@ def _current_branch(repo: Repo) -> str:
     return "HEAD"
 
 
-def reconcile_repo(repo_path: str | Path, database_url: str | None = None) -> int:
+def reconcile_repo(
+    repo_path: str | Path,
+    database_url: str | None = None,
+    project: str | None = None,
+) -> int:
     """Passively parse local Git history and upsert it into research tables.
+
+    Args:
+        repo_path (str | Path): Path to the local Git repository.
+        database_url (str | None): Optional connection string overriding configured settings.
+        project (str | None): Optional project name overriding the repository directory name.
 
     Returns:
         int: Number of commits processed from current branch history.
 
     """
     path = Path(repo_path).expanduser().resolve()
-    project = path.name
+    project_name = (project or path.name).strip() or path.name
 
-    if project not in settings.participating_projects:
+    if project_name not in settings.participating_projects:
         return 0
 
     url = database_url or settings.resolved_database_url()
@@ -98,7 +97,6 @@ def reconcile_repo(repo_path: str | Path, database_url: str | None = None) -> in
         raise ValueError(f"{path} is not a readable Git repository.") from exc
 
     branch = _current_branch(repo)
-    stage = _stage_for_branch(branch)
     processed = 0
     schema = schema_name()
     upsert_sql = _UPSERT_SQL.format(schema=schema)
@@ -110,8 +108,7 @@ def reconcile_repo(repo_path: str | Path, database_url: str | None = None) -> in
                 cur.execute(
                     upsert_sql,
                     (
-                        project,
-                        stage,
+                        project_name,
                         branch,
                         commit.hexsha,
                         _ensure_aware(commit.committed_datetime),

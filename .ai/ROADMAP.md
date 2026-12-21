@@ -23,7 +23,7 @@ Find up-to-date reference costs for Cline Pass models at `https://docs.cline.bot
 
 ### 4. Fix known-failing tests
 - The items in the previous subsection should unblock `tests/test_sync.py`. Ensure this is the case and get this test online.
-- `tests/test_reconciliation.py` fails because its temporary repo is named `test-project-isolation`, which is not in `PARTICIPATING_PROJECTS`, so `reconcile_repo` returns 0 immediately. `coherent_hub` (i.e., this repository) is a participating project: it tracks its own AI-usage telemetry. Test reconciliation against `coherent_hub` itself.
+- `tests/test_reconciliation.py` now isolates its own project whitelist and narrows cleanup to test-created commit hashes, so it is safe to run alongside live data.
 - Tag `tests/test_gateway.py` as optional. Small local models have been downloaded already to test basic functionality. The next relevant usage of the `slow_pull.py` facility will require better hardware, so keep this test optional until then.
 - Establish a fully green `pytest` baseline.
 
@@ -37,7 +37,7 @@ The direct callback stores `kwargs["model"]` (`cline-pass/qwen3.8-max`) while th
 Capture reliability events (failures, cooldowns, fallbacks, retries) which are missing from success-only spend logs—requires LiteLLM failure callbacks or `LiteLLM_ErrorLogs`. Add a retention/archival policy for `request_events` and per-agent (not just per-model) identity tracking.
 
 ### 7. Link Git commits to sessions
-`repo_commits` has no `session_id`, and human-side lines/commit metrics are unpopulated. Make a design decision on attribution methodology (commit time window vs. branch vs. explicit task marker) before altering schema and joining `repo_commits` to `research_sessions`.
+`repo_commits` links to sessions via `(project, branch_id)`, and commit-level stage is derived from the joined `research_sessions.refactoring_stage`. Human-side lines/commit metrics remain unpopulated; decide how to attribute commits when a branch changes stage mid-life.
 
 ## Phase 4: Automation & Operationalizing
 *Move from manual operator triggers to automated background operations and maintenance.*
@@ -54,7 +54,7 @@ Split `tests/test_gateway.py` into cloud vs. local test suites. Cloud tests need
 - **Research directions:**
   - **Branch-ID automation:** an OpenCode plugin with an `http.request` hook that reads the active branch per request and sets `X-Branch-ID`; or a git `post-checkout` hook that rewrites `.opencode/branch-id.md`; or proxy-side mapping of `x-opencode-project` (directory hash) plus request timestamps against host git state; or upstream OpenCode support for command/git variable substitution in config values. Equivalent hooks in other clients would work the same way — the hub side is vendor-neutral.
   - **Project extraction:** derive the repository name from client workspace metadata or root-folder pathing rather than the committed `X-Project` value.
-  - **Stage derivation:** approach very carefully, but it should be possible to create a list of valid research stages ("testing", "linting", etc) and then infer `research_stage` automatically during post-hoc reconciliation or from branch-naming conventions instead of requiring real-time per-request tagging.
+  - **Stage derivation:** Stage is always supplied explicitly via `X-Research-Stage`; do not infer it from branch names or commits.
 
 ## Phase 5: Long-Term Exploration & Value
 *Downstream tools and exploratory hardware testing.*
@@ -67,7 +67,7 @@ Split `tests/test_gateway.py` into cloud vs. local test suites. Cloud tests need
     - **Cost & Token Velocity:** Longitudinal spend and token consumption trends broken down by model/provider.
     - **Delegation & Routing Patterns:** Model distribution stacked bar charts showing proxy routing choices per research stage/task.
     - **Reliability & Latency Profiles:** Distribution plots (boxplots/KDE) of time-to-first-token (TTFT), total latency, and retry/fallback rates across providers.
-    - **Human-AI Alignment Alignment:** Scatter and regression plots joining `research_sessions` duration with `repo_commits` diff sizes (lines added/deleted).
+    - **Human-AI Alignment Alignment:** Scatter and regression plots joining `research_sessions` usage with `repo_commits` diff sizes (lines added/deleted).
 - **Export & Dashboard Integration:**
   - Standardized JSON / CSV data exporter CLI command: `uv run coherent-hub export-kpi --format csv --out ./reports/`.
   - Optional web frontend interface (e.g., lightweight Streamlit app, Open WebUI telemetry tab, or Grafana dashboard overlay backed by the Postgres schema) for interactive filtering by project, session, and time window.

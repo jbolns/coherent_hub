@@ -11,7 +11,7 @@ Field mapping notes:
 - Cache token counts are read from `metadata.usage_object`; both provider-native and
   OpenAI-style cache token fields are supported.
 - Strict-Header Contract: Spend log entries MUST carry an explicit project, stage, and branch id
-  (`branch_id` / `x-branch-id` — the only session identity; there is no fallback).
+  (`branch_id` / `x-branch-id` — the only branch identity; there is no fallback).
   Entries missing any of these requirements or referencing projects outside `PARTICIPATING_PROJECTS`
   or stages outside `VALID_RESEARCH_STAGES` are strictly excluded.
 - LiteLLM spend logs only persist headers supplied via `spend_logs_metadata`; ordinary
@@ -46,7 +46,7 @@ WITH raw_extract AS (
             NULLIF(btrim(metadata->'spend_logs_metadata'->>'branch_id'), ''),
             NULLIF(btrim(metadata->'requester_custom_headers'->>'x-branch-id'), ''),
             NULLIF(btrim(metadata->'headers'->>'x-branch-id'), '')
-        ) AS session_id,
+        ) AS branch_id,
         COALESCE(
             NULLIF(btrim(metadata->'spend_logs_metadata'->>'project'), ''),
             NULLIF(btrim(metadata->'requester_custom_headers'->>'x-project'), ''),
@@ -128,7 +128,7 @@ WITH raw_extract AS (
 )
 SELECT
     request_id,
-    LEFT(session_id, 255),
+    LEFT(branch_id, 255),
     LEFT(project, 255),
     LEFT(refactoring_stage, 100),
     provider,
@@ -146,8 +146,8 @@ SELECT
     tool_calls_count,
     created_at
 FROM raw_extract
--- Barrier 1 & Barrier 2 Check: Explicit Session, Whitelisted Project, and Valid Stage required
-WHERE session_id IS NOT NULL
+-- Barrier 1 & Barrier 2 Check: Explicit Branch, Whitelisted Project, and Valid Stage required
+WHERE branch_id IS NOT NULL
   AND project = ANY(%(participating_projects)s)
   AND refactoring_stage = ANY(%(valid_stages)s)
   AND (
@@ -163,7 +163,7 @@ LIMIT %(batch)s;
 
 _INSERT_SQL = """
 INSERT INTO {schema}.request_events (
-    request_id, source, session_id, project, refactoring_stage, provider, model, model_version,
+    request_id, source, branch_id, project, refactoring_stage, provider, model, model_version,
     finish_reason, prompt_tokens, completion_tokens, total_tokens, cache_read_tokens,
     cache_write_tokens, cost_usd, latency_ms, ttft_ms, tool_calls_count, created_at
 )
@@ -172,46 +172,46 @@ VALUES (
     %s, %s, %s, %s, %s, %s, %s, %s, %s
 )
 ON CONFLICT (request_id) DO NOTHING
-RETURNING project, session_id;
+RETURNING project, branch_id;
 """
 
 _SESSION_SQL = """
 WITH target AS (
-    SELECT project, session_id
-    FROM unnest(%s::text[], %s::text[]) AS t(project, session_id)
+    SELECT project, branch_id
+    FROM unnest(%s::text[], %s::text[]) AS t(project, branch_id)
 ), aggregate AS (
     SELECT
         e.project,
-        e.session_id,
+        e.branch_id,
         COUNT(*) AS total_requests,
         COALESCE(SUM(e.total_tokens), 0) AS total_tokens,
         COALESCE(SUM(e.cost_usd), 0) AS total_cost_usd
     FROM {schema}.request_events e
-    JOIN target t USING (project, session_id)
-    GROUP BY e.project, e.session_id
+    JOIN target t USING (project, branch_id)
+    GROUP BY e.project, e.branch_id
 ), latest AS (
-    SELECT DISTINCT ON (e.project, e.session_id)
+    SELECT DISTINCT ON (e.project, e.branch_id)
         e.project,
-        e.session_id,
+        e.branch_id,
         e.refactoring_stage
     FROM {schema}.request_events e
-    JOIN target t USING (project, session_id)
-    ORDER BY e.project, e.session_id, e.created_at DESC
+    JOIN target t USING (project, branch_id)
+    ORDER BY e.project, e.branch_id, e.created_at DESC
 )
 INSERT INTO {schema}.research_sessions (
-    session_id, project, refactoring_stage,
+    branch_id, project, refactoring_stage,
     total_requests, total_tokens, total_cost_usd
 )
 SELECT
-    latest.session_id,
+    latest.branch_id,
     latest.project,
     latest.refactoring_stage,
     aggregate.total_requests,
     aggregate.total_tokens,
     aggregate.total_cost_usd
 FROM latest
-JOIN aggregate USING (project, session_id)
-ON CONFLICT (project, session_id) DO UPDATE SET
+JOIN aggregate USING (project, branch_id)
+ON CONFLICT (project, branch_id) DO UPDATE SET
     refactoring_stage = EXCLUDED.refactoring_stage,
     total_requests = EXCLUDED.total_requests,
     total_tokens = EXCLUDED.total_tokens,
@@ -283,7 +283,7 @@ def _insert_events(
     schema = schema_name()
     insert_sql = _INSERT_SQL.format(schema=schema)
     inserted = 0
-    session_keys: set[tuple[str, str]] = set()
+    branch_keys: set[tuple[str, str]] = set()
     max_start: datetime | None = None
 
     with conn.cursor() as cur:
@@ -298,21 +298,21 @@ def _insert_events(
             result = cur.fetchone()
             if result:
                 inserted += 1
-                session_keys.add((result[0], result[1]))
+                branch_keys.add((result[0], result[1]))
 
-    return inserted, session_keys, max_start
+    return inserted, branch_keys, max_start
 
 
-def _refresh_sessions(conn: psycopg.Connection, session_keys: set[tuple[str, str]]) -> None:
+def _refresh_sessions(conn: psycopg.Connection, branch_keys: set[tuple[str, str]]) -> None:
     """Recompute session rollups from persisted request events."""
-    if not session_keys:
+    if not branch_keys:
         return
 
     schema = schema_name()
-    projects = [project for project, _ in session_keys]
-    session_ids = [session_id for _, session_id in session_keys]
+    projects = [project for project, _ in branch_keys]
+    branch_ids = [branch_id for _, branch_id in branch_keys]
     with conn.cursor() as cur:
-        cur.execute(_SESSION_SQL.format(schema=schema), (projects, session_ids))
+        cur.execute(_SESSION_SQL.format(schema=schema), (projects, branch_ids))
 
 
 def _write_state(
@@ -370,8 +370,8 @@ def sync_spend_logs(database_url: str | None = None, batch_size: int | None = No
                     _write_state(conn, high_watermark, 0)
                     return inserted
 
-                batch_inserted, session_keys, max_start = _insert_events(conn, rows)
-                _refresh_sessions(conn, session_keys)
+                batch_inserted, branch_keys, max_start = _insert_events(conn, rows)
+                _refresh_sessions(conn, branch_keys)
 
                 if max_start is not None and (
                     high_watermark is None or max_start > high_watermark

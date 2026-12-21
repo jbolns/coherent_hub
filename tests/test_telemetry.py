@@ -2,8 +2,8 @@
 
 Request telemetry is admitted only when the caller names an explicit branch id and
 stage — the contract headers act as a strict on/off switch, and `X-Branch-ID` is the
-ONLY session identity (no `X-Session-ID` fallback, no conversation-level ids chained
-by the gateway). Two equivalent ways to supply the contract are supported:
+ONLY branch identity (no `X-Session-ID` fallback, no conversation-level ids chained
+by the gateway). The direct callback supports two delivery styles:
 
 1. **Client headers** (the researcher's live setup) — configured in the LLM client,
    they arrive verbatim and LiteLLM preserves them for logging in
@@ -14,8 +14,8 @@ by the gateway). Two equivalent ways to supply the contract are supported:
        X-Research-Stage: <stage>
        X-Project: <project>
 
-   One research session spans one branch lifecycle, so `research_sessions.session_id`
-   holds the branch slug and joins directly against `repo_commits.branch`. All three
+   One research session spans one branch lifecycle, so `research_sessions.branch_id`
+   holds the branch slug and joins directly against `repo_commits.branch_id`. All three
    fields are required. There is deliberately **no** project default: a request with
    branch and stage but no project fails Barrier 1 rather than being silently attributed
    to a default project, which is what keeps data from different projects mixing.
@@ -26,13 +26,15 @@ by the gateway). Two equivalent ways to supply the contract are supported:
        x-litellm-spend-logs-metadata: {"branch_id": "<slug>", "refactoring_stage":
                                        "<stage>", "project": "<project>"}
 
-When both are present the spend-logs entry wins, because it is the more specific
+The direct callback accepts both styles; offline gateway spend-log sync only sees
+`spend_logs_metadata`, because LiteLLM does not persist ordinary `X-*` headers in spend
+logs. When both are present the spend-logs entry wins, because it is the more specific
 per-request override. Omitting both switches telemetry off, so absence is asserted as
 carefully as presence.
 
 LiteLLM chains vendor-pattern headers (`^x-.+-session-id$`, e.g. `x-<vendor>-session-id`)
 into `metadata["session_id"]`; telemetry deliberately ignores that value — only
-`branch_id` / `x-branch-id` establishes session identity, which never matches the
+`branch_id` / `x-branch-id` establishes branch identity, which never matches the
 chaining pattern and therefore always survives verbatim.
 
 Assertions are keyed on the unique `litellm_call_id` rather than on row counts, because
@@ -74,13 +76,13 @@ def db_url() -> str:
 def cleanup(db_url: str):
     """Yield a registrar that removes everything a test writes, keyed by call id."""
     call_ids: list[str] = []
-    session_ids: list[str] = []
+    branch_ids: list[str] = []
 
-    def _register(kwargs: dict[str, Any], session_id: str | None = None) -> dict[str, Any]:
-        """Record a callback payload, and optionally its session, for later removal."""
+    def _register(kwargs: dict[str, Any], branch_id: str | None = None) -> dict[str, Any]:
+        """Record a callback payload, and optionally its branch, for later removal."""
         call_ids.append(kwargs["litellm_call_id"])
-        if session_id is not None:
-            session_ids.append(session_id)
+        if branch_id is not None:
+            branch_ids.append(branch_id)
         return kwargs
 
     yield _register
@@ -91,10 +93,10 @@ def cleanup(db_url: str):
                 "DELETE FROM ai_research.request_events WHERE request_id = ANY(%s);",
                 (call_ids,),
             )
-        if session_ids:
+        if branch_ids:
             cur.execute(
-                "DELETE FROM ai_research.research_sessions WHERE session_id = ANY(%s);",
-                (session_ids,),
+                "DELETE FROM ai_research.research_sessions WHERE branch_id = ANY(%s);",
+                (branch_ids,),
             )
         conn.commit()
 
@@ -179,7 +181,7 @@ def _event_for_call(db_url: str, call_id: str) -> tuple | None:
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT session_id, project, refactoring_stage, source, provider,
+            SELECT branch_id, project, refactoring_stage, source, provider,
                    total_tokens, finish_reason
             FROM ai_research.request_events
             WHERE request_id = %s;
@@ -189,16 +191,16 @@ def _event_for_call(db_url: str, call_id: str) -> tuple | None:
         return cur.fetchone()
 
 
-def _session_row(db_url: str, session_id: str) -> tuple | None:
-    """Return the research session rollup stored for one session id, if any."""
+def _session_row(db_url: str, branch_id: str) -> tuple | None:
+    """Return the research session rollup stored for one branch id, if any."""
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
         cur.execute(
             """
             SELECT project, refactoring_stage, total_requests, total_tokens
             FROM ai_research.research_sessions
-            WHERE session_id = %s;
+            WHERE branch_id = %s;
             """,
-            (session_id,),
+            (branch_id,),
         )
         return cur.fetchone()
 

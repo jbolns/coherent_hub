@@ -72,7 +72,6 @@ class Settings(BaseSettings):
         postgres_password (SecretStr | None): PostgreSQL password.
         research_schema (str): Database schema name for research metrics.
         valid_research_stages (list[str]): Permitted refactoring stages tracked by the hub.
-        default_stage (str): Stage label used when passive traffic has no explicit stage.
         ai_commit_prefix (str): Passive Git commit-message prefix used to identify agent commits.
         participating_projects (list[str]): Optional telemetry filter; empty means capture all.
         sync_batch_size (int): Maximum spend-log rows processed per synchronization batch.
@@ -96,7 +95,6 @@ class Settings(BaseSettings):
         "testing",
         "ontology",
     ]
-    default_stage: str = "baseline"
     ai_commit_prefix: str = "AI:"
     participating_projects: list[str] = []
     sync_batch_size: int = 500

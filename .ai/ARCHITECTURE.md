@@ -56,9 +56,9 @@ Request Header Check -> Whitelist Check -> Valid Stage Check -> Log to DB
 ### Opt-In Header Contract
 A request is ingested into the `ai_research` database **only** if it satisfies all three barrier checks:
 1. **Mandatory Headers Present:** The incoming request must carry all three metadata fields:
-   * **Via custom HTTP headers:** `X-Project`, `X-Research-Stage`, and `X-Branch-ID` (the manually maintained branch/task slug — the ONLY session identity).
+   * **Via custom HTTP headers:** `X-Project`, `X-Research-Stage`, and `X-Branch-ID` (the manually maintained branch/task slug — the ONLY branch identity).
    * **Via JSON metadata (scripts/probes):** `x-litellm-spend-logs-metadata: {"branch_id": "...", "refactoring_stage": "...", "project": "..."}`
-   The headers act as a strict on/off switch: there is no fallback to any session identifier. Conversation-level ids the gateway chains from vendor `x-*-session-id` headers (and any plain `X-Session-ID`) are ignored by telemetry; a request without `X-Branch-ID`/`branch_id` is dropped at Barrier 2.
+   The headers act as a strict on/off switch: there is no fallback to any other identifier. Conversation-level ids the gateway chains from vendor `x-*-session-id` headers (and any plain `X-Session-ID`) are ignored by telemetry; a request without `X-Branch-ID`/`branch_id` is dropped at Barrier 2. Stage comes exclusively from `X-Research-Stage` / `refactoring_stage`; it is never inferred from branch names or commits.
 2. **Project Whitelist:** The target `X-Project` must exist in `PARTICIPATING_PROJECTS` (loaded from `.env`). There is no default project fallback; unlisted or missing projects drop telemetry cleanly.
 3. **Valid Stage:** `X-Research-Stage` must match a configured stage in `VALID_RESEARCH_STAGES`.
 
@@ -82,7 +82,7 @@ The hub is vendor-neutral: any OpenAI-compatible client that can attach custom r
 
 * **`.opencode/project.md`** — the `X-Project` value (`coherent_hub`).
 * **`.opencode/research-stage.md`** — the `X-Research-Stage` value; edit per research phase.
-* **`.opencode/branch-id.md`** (per-task) — the `X-Branch-ID` slug, by convention the current branch name at task start: `printf '%s' "$(git branch --show-current)" > .opencode/branch-id.md`. Clients send no branch information of their own (verified for OpenCode: no branch in any request header, request body field, or local session store), so this file is the manual process; ROADMAP item 10 tracks automating it. Telemetry reads `x-branch-id` as the sole session identity, so `research_sessions.session_id` holds the branch slug and joins directly against `repo_commits.branch`.
+* **`.opencode/branch-id.md`** (per-task) — the `X-Branch-ID` slug, by convention the current branch name at task start: `printf '%s' "$(git branch --show-current)" > .opencode/branch-id.md`. Clients send no branch information of their own (verified for OpenCode: no branch in any request header, request body field, or local session store), so this file is the manual process; ROADMAP item 10 tracks automating it. Telemetry reads `x-branch-id` as the sole branch identity, so `research_sessions.branch_id` holds the branch slug and joins directly against `repo_commits.branch_id`.
 * **Deep merge:** OpenCode merges project config over global `~/.config/opencode/opencode.jsonc`; non-conflicting keys are preserved, so global `providers.litellm.settings` (`baseURL`, `apiKey`) and repo-local `headers` both apply — auth and telemetry headers are sent together. Config and file changes apply live (no service restart needed).
 * **No fallback:** if any of the three files is missing or blank, requests are dropped at the barriers — telemetry is off, exactly as if the headers were absent. A fresh clone therefore sends no telemetry until the user recreates the local setup (intended off-by-default behavior). Clients' native conversation-level headers (e.g. `x-<vendor>-session-id`) never substitute for the branch slug.
 
@@ -91,15 +91,16 @@ The hub is vendor-neutral: any OpenAI-compatible client that can attach custom r
    * Registered in `litellm_config.yaml` as an in-process callback (`coherent_hub.telemetry.coherent_hub_logger`).
    * Runs inside the proxy container on request completion, capturing latency, token counts (including cache hits), model pricing/costs, tool call counts, and finish reasons directly into `ai_research.request_events` and rolling up `ai_research.research_sessions`.
 2. **Git Reconciliation (`coherent-hub reconcile`):**
-   * Scans repository commit history, flags agent commits (via prefix matching), and correlates commit sizes (`numstat`) with session telemetry.
+   * Scans repository commit history, flags agent commits (via prefix matching), and stores commit sizes (`numstat`) keyed by `(project, branch_id, commit_hash)`. An optional `--project` override avoids relying on the repository directory name.
+   * Does not store a stage on commits or infer one from branch names; join `repo_commits` to `research_sessions` on `(project, branch_id)` to obtain the header-supplied stage.
 
 *(Note: Gateway spend-log offline sync is available via the CLI but disabled by default. LiteLLM spend logs only persist contract metadata supplied via `spend_logs_metadata`, not ordinary `X-*` headers. See `.ai/ROADMAP.md` items 6–7).*
 
 ## Database Storage (configured research schema, default `ai_research`)
 PostgreSQL holds the research schema alongside LiteLLM operational tables:
-* `request_events`: Raw log of each individual LLM request (`request_id` uniquely identifies an event; `event_id` is the surrogate primary key).
-* `research_sessions`: Aggregated statistics keyed by `(project, session_id)` — `session_id` is the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins against `repo_commits.branch`.
-* `repo_commits`: Git commit metrics keyed by `(project, branch, commit_hash)` so the same commit can retain per-branch attribution.
+* `request_events`: Raw log of each individual LLM request (`request_id NOT NULL` uniquely identifies an event; `event_id` is the surrogate primary key).
+* `research_sessions`: Aggregated statistics keyed by `(project, branch_id)` — `branch_id` is the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins against `repo_commits.branch_id`.
+* `repo_commits`: Git commit metrics keyed by `(project, branch_id, commit_hash)` so the same commit can retain per-branch attribution. No stage column is stored; stage comes from the joined session.
 * `sync_state`: High-water mark state tracker.
 
 Schema initialization and migrations are fully idempotent and executed via CLI: `uv run coherent-hub init-db`.

@@ -41,7 +41,8 @@ def test_gateway_sync_is_idempotent():
             WHERE e.source = 'gateway_sync'
               AND NOT EXISTS (
                   SELECT 1 FROM ai_research.research_sessions s
-                  WHERE s.session_id = e.session_id
+                  WHERE s.project = e.project
+                    AND s.branch_id = e.branch_id
               );
             """
         )
