@@ -71,12 +71,17 @@ _NESTED_METADATA_KEYS = (
 # header set in `headers`.
 _HEADER_CONTAINER_KEYS = ("requester_custom_headers", "headers")
 
-# The researcher configures these in Cline's "custom headers" field. LiteLLM does not fold
-# them into its own session chaining — its generic matcher is `^x-.+-session-id$`, which
-# requires a vendor segment such as `x-claude-code-session-id` — but it does preserve them
-# verbatim for logging, so they are read here instead.
+# The researcher configures these in the LLM client (any client that can attach custom
+# request headers; this repository's own setup uses the repo-level `opencode.json`,
+# `providers.litellm.headers`). LiteLLM does not fold them into its own session chaining
+# — its generic matcher is `^x-.+-session-id$`, which requires a vendor segment such as
+# `x-<vendor>-session-id` — but it does preserve them verbatim for logging, so they are
+# read here instead. `x-branch-id` carries the manually maintained branch/task slug and
+# is the ONLY session identity: the headers act as a strict on/off switch,
+# conversation-level ids chained by the gateway are ignored, and
+# `research_sessions.session_id` joins directly against `repo_commits.branch`.
 _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
-    "session_id": ("x-session-id",),
+    "branch_id": ("x-branch-id",),
     "refactoring_stage": ("x-research-stage",),
     "project": ("x-project",),
 }
@@ -139,8 +144,8 @@ def _extract_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
                 continue
             merged[key] = value
 
-    # The researcher's client headers (X-Session-ID / X-Research-Stage) fill in whatever
-    # the proxy did not supply. LiteLLM preserves them but never chains on them.
+    # The researcher's client headers (X-Branch-ID / X-Research-Stage / X-Project) fill
+    # in whatever the proxy did not supply. LiteLLM preserves them but never chains on them.
     for key, value in _request_header_metadata(kwargs).items():
         if key not in merged or _is_blank(merged[key]):
             merged[key] = value
@@ -215,12 +220,15 @@ class CoherentHubLogger(CustomLogger):
             if project not in settings.participating_projects:
                 return
 
-            # Extract explicit headers (checking standard, metadata, and header keys)
+            # The session identity comes exclusively from X-Branch-ID (or the spend-logs
+            # `branch_id` key). Conversation-level ids that the gateway chains from
+            # vendor `x-*-session-id` headers are deliberately NOT consulted: the
+            # contract headers act as a strict on/off switch, and one research session
+            # spans one branch lifecycle so that `research_sessions.session_id` joins
+            # directly against `repo_commits.branch`.
             explicit_session_id = _first_meaningful(
-                metadata.get("session_id"),
-                metadata.get("x-session-id"),
-                standard.get("session_id"),
-                standard.get("x-session-id"),
+                metadata.get("branch_id"),
+                metadata.get("x-branch-id"),
             )
             explicit_stage = _first_meaningful(
                 metadata.get("refactoring_stage"),
@@ -230,7 +238,7 @@ class CoherentHubLogger(CustomLogger):
                 standard.get("stage"),
             )
 
-            # Barrier 2: Both optional headers must be present for participating projects
+            # Barrier 2: Branch and stage must both be present for participating projects
             if not explicit_session_id or not explicit_stage:
                 return
 

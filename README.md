@@ -27,8 +27,8 @@ uv run coherent-hub init-db
 uv run slow_pull.py  # or docker exec ollama ollama pull <model>
 
 # 6. Connect clients
-# Point any OpenAI-compatible client (e.g., Cline, Open WebUI) to http://localhost:4000/v1 using your LITELLM_API_KEY as the bearer token.
-# OpenCode's native LiteLLM provider reads LITELLM_BASE_URL and LITELLM_API_KEY directly.
+# Point any OpenAI-compatible client (e.g., OpenCode, Open WebUI) to http://localhost:4000/v1 using your LITELLM_API_KEY as the bearer token.
+# Note. OpenCode's native LiteLLM provider reads LITELLM_BASE_URL and LITELLM_API_KEY directly.
 
 ```
 
@@ -40,13 +40,16 @@ The primary architecture for `coherent_hub` is a Docker Compose stack with four 
 - **PostgreSQL** — persistence for LiteLLM and the KPI/telemetry schema.
 
 ## Research Telemetry
-Telemetry is opt-in per request to allow clean baseline comparisons. To log a session, pass the required metadata headers in your client:
+Telemetry is opt-in per request to allow clean baseline comparisons. All three are required for telemetry. Omitting these headers disables telemetry. 
+
+To log a session, pass the required metadata headers in your client:
 
 ```html
 X-Project: <project>
 X-Research-Stage: <stage>
-X-Session-ID: <task-id>
+X-Branch-ID: <branch-id>
 ```
-All three are required for telemetry. Omitting these headers disables telemetry capture automatically.
+
+Methods for sending headers vary across clients. For users of OpenCode, create a repo-level `opencode.json` (gitignored, per-user) whose `providers.litellm.headers` pull each value from its own file in the gitignored `.opencode/` folder (`project.md`, `research-stage.md`, `branch-id.md`); telemetry stays off until they exist — see `.ai/ARCHITECTURE.md` § Client Header Delivery for the full snippet. Agents working in an OpenCode setup: always update `.opencode/branch-id.md` to the current active branch to ensure the <branch-id> header matches the branch being modified. To use the hub with other clients, simply find the configuration needed to include these three headers.
 
 For deep-dive architecture specs, telemetry pipelines, and agent instructions, see the `.ai/` directory.

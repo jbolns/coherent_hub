@@ -48,13 +48,13 @@ Capture reliability events (failures, cooldowns, fallbacks, retries) which are m
 ### 9. Split test suites
 Split `tests/test_gateway.py` into cloud vs. local test suites. Cloud tests need paid/quota awareness; local tests need Ollama running.
 
-### 10. Ambient Metadata Extraction (Headerless Ingestion)
+### 10. Automate `X-Branch-ID` Extraction (improvement on the existing manual process)
 > **[MANDATORY DEFERRED] Do NOT attempt or implement until all prior items (1–9) are 100% completed and baseline stability is established.**
-- **Goal:** Eliminate the requirement for manual client HTTP headers (`X-Project`, `X-Session-ID`, `X-Research-Stage`) to make telemetry collection fully ambient and zero-friction.
-- **Concept:**
-  - **Project Extraction:** Derive repository name dynamically from client workspace metadata or root-folder pathing rather than forcing explicit header mapping.
-  - **Task ID Extraction:** Map `session_id` directly to active branch context (1 task = 1 branch lifecycle) or parse session markers emitted by the client application (e.g., Cline's internal session UI identifiers).
-  - **Stage Derivation:** Infer `research_stage` automatically during post-hoc reconciliation or branch naming conventions instead of requiring real-time per-request tagging.
+- **Goal:** Research automated ways to populate the `X-Branch-ID` header. The current process is manual: `.opencode/branch-id.md` is a gitignored slug set to the current branch name at task start, sent by `opencode.json` via `{file:...}` substitution. All three contract headers now live as one `.md` file each in `.opencode/`, so automation scripts only ever rewrite small text files — never the JSON config. Automation would make branch-level session attribution zero-friction; until then the manual file remains the source of truth.
+- **Research directions:**
+  - **Branch-ID automation:** an OpenCode plugin with an `http.request` hook that reads the active branch per request and sets `X-Branch-ID`; or a git `post-checkout` hook that rewrites `.opencode/branch-id.md`; or proxy-side mapping of `x-opencode-project` (directory hash) plus request timestamps against host git state; or upstream OpenCode support for command/git variable substitution in config values. Equivalent hooks in other clients would work the same way — the hub side is vendor-neutral.
+  - **Project extraction:** derive the repository name from client workspace metadata or root-folder pathing rather than the committed `X-Project` value.
+  - **Stage derivation:** approach very carefully, but it should be possible to create a list of valid research stages ("testing", "linting", etc) and then infer `research_stage` automatically during post-hoc reconciliation or from branch-naming conventions instead of requiring real-time per-request tagging.
 
 ## Phase 5: Long-Term Exploration & Value
 *Downstream tools and exploratory hardware testing.*

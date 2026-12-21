@@ -12,3 +12,8 @@ wheels/
 # Secrets
 .env
 .aider*
+
+# Client-specific telemetry header values (OpenCode {file:...} sources); per-user, never public
+.opencode/
+# Client-specific repo-level config (structural only; values live in .opencode/)
+opencode.json

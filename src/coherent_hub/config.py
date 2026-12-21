@@ -72,13 +72,11 @@ class Settings(BaseSettings):
         postgres_password (SecretStr | None): PostgreSQL password.
         research_schema (str): Database schema name for research metrics.
         valid_research_stages (list[str]): Permitted refactoring stages tracked by the hub.
-        default_project (str): Project label used when passive traffic has no explicit project.
         default_stage (str): Stage label used when passive traffic has no explicit stage.
         ai_commit_prefix (str): Passive Git commit-message prefix used to identify agent commits.
         participating_projects (list[str]): Optional telemetry filter; empty means capture all.
         sync_batch_size (int): Maximum spend-log rows processed per synchronization batch.
         sync_overlap_minutes (int): Watermark overlap used to make incremental sync safe.
-        session_window_minutes (int): Idle window used to group requests into sessions.
 
     """
 
@@ -103,10 +101,6 @@ class Settings(BaseSettings):
     participating_projects: list[str] = []
     sync_batch_size: int = 500
     sync_overlap_minutes: int = 5
-    # Idle gap (minutes) used to group requests into work sessions when the caller
-    # sends no explicit session_id. Requests from the same actor/project/stage inside
-    # one fixed window roll up into a single research_sessions row.
-    session_window_minutes: int = 30
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

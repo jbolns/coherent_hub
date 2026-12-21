@@ -7,7 +7,7 @@
 ### Workflow
 ```
                 ┌─────────────────────────────────────────┐
-                │ Client (Cline / Aider / Open WebUI)     │
+                │ Client (OpenCode / Aider / Open WebUI)  │
                 └────────────────────┬────────────────────┘
                                      │ HTTP (Port 4000)
                                      v
@@ -56,10 +56,35 @@ Request Header Check -> Whitelist Check -> Valid Stage Check -> Log to DB
 ### Opt-In Header Contract
 A request is ingested into the `ai_research` database **only** if it satisfies all three barrier checks:
 1. **Mandatory Headers Present:** The incoming request must carry all three metadata fields:
-   * **Via custom HTTP headers:** `X-Project`, `X-Research-Stage`, and `X-Session-ID`.
-   * **Via JSON metadata (scripts/probes):** `x-litellm-spend-logs-metadata: {"session_id": "...", "refactoring_stage": "...", "project": "..."}`
+   * **Via custom HTTP headers:** `X-Project`, `X-Research-Stage`, and `X-Branch-ID` (the manually maintained branch/task slug — the ONLY session identity).
+   * **Via JSON metadata (scripts/probes):** `x-litellm-spend-logs-metadata: {"branch_id": "...", "refactoring_stage": "...", "project": "..."}`
+   The headers act as a strict on/off switch: there is no fallback to any session identifier. Conversation-level ids the gateway chains from vendor `x-*-session-id` headers (and any plain `X-Session-ID`) are ignored by telemetry; a request without `X-Branch-ID`/`branch_id` is dropped at Barrier 2.
 2. **Project Whitelist:** The target `X-Project` must exist in `PARTICIPATING_PROJECTS` (loaded from `.env`). There is no default project fallback; unlisted or missing projects drop telemetry cleanly.
 3. **Valid Stage:** `X-Research-Stage` must match a configured stage in `VALID_RESEARCH_STAGES`.
+
+### Client Header Delivery (vendor-neutral; example: repo-level `opencode.json`)
+The hub is vendor-neutral: any OpenAI-compatible client that can attach custom request headers can drive telemetry. This repository's own client is OpenCode. Its entire local delivery setup is gitignored (client-specific, per-user — the public repo ships nothing vendor-bound): a repo-level `opencode.json` that is purely structural, plus one `.md` file per header value in `.opencode/`, wired via `{file:...}` substitution (verified 2026-12-21). Header changes never touch JSON, and automation scripts (ROADMAP item 10) only rewrite small text files.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "litellm": {
+      "headers": {
+        "X-Project": "{file:.opencode/project.md}",
+        "X-Research-Stage": "{file:.opencode/research-stage.md}",
+        "X-Branch-ID": "{file:.opencode/branch-id.md}"
+      }
+    }
+  }
+}
+```
+
+* **`.opencode/project.md`** — the `X-Project` value (`coherent_hub`).
+* **`.opencode/research-stage.md`** — the `X-Research-Stage` value; edit per research phase.
+* **`.opencode/branch-id.md`** (per-task) — the `X-Branch-ID` slug, by convention the current branch name at task start: `printf '%s' "$(git branch --show-current)" > .opencode/branch-id.md`. Clients send no branch information of their own (verified for OpenCode: no branch in any request header, request body field, or local session store), so this file is the manual process; ROADMAP item 10 tracks automating it. Telemetry reads `x-branch-id` as the sole session identity, so `research_sessions.session_id` holds the branch slug and joins directly against `repo_commits.branch`.
+* **Deep merge:** OpenCode merges project config over global `~/.config/opencode/opencode.jsonc`; non-conflicting keys are preserved, so global `providers.litellm.settings` (`baseURL`, `apiKey`) and repo-local `headers` both apply — auth and telemetry headers are sent together. Config and file changes apply live (no service restart needed).
+* **No fallback:** if any of the three files is missing or blank, requests are dropped at the barriers — telemetry is off, exactly as if the headers were absent. A fresh clone therefore sends no telemetry until the user recreates the local setup (intended off-by-default behavior). Clients' native conversation-level headers (e.g. `x-<vendor>-session-id`) never substitute for the branch slug.
 
 ### Active Ingestion Engines
 1. **Direct Proxy Callback (`CoherentHubLogger`):**
@@ -73,7 +98,7 @@ A request is ingested into the `ai_research` database **only** if it satisfies a
 ## Database Storage (`ai_research` Schema)
 PostgreSQL holds the `ai_research` schema alongside LiteLLM operational tables:
 * `request_events`: Raw log of each individual LLM request (`request_id` primary key).
-* `research_sessions`: Aggregated statistics rolled up strictly by `session_id`.
+* `research_sessions`: Aggregated statistics rolled up strictly by `session_id` — the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins directly against `repo_commits.branch`.
 * `repo_commits`: Git commit metrics linked by `commit_hash`.
 * `sync_state`: High-water mark state tracker.
 

@@ -15,3 +15,14 @@ The `.ai/` folder is the single source of truth for project context:
 - Do NOT create `build/`, `dist/`, `out/`, or any static bundling/compilation artifact folders.
 - Keep the workspace flat and minimal. 
 - Run or test code directly from source files using direct interpreters (e.g., `node`, `tsx`, `python`) or native browser-ready files (vanilla HTML/JS/CSS) without setting up production build steps.
+
+# Enabling telemetry
+The repository includes optional telemetry for research purposes. All three are required for telemetry. Omitting these headers disables telemetry capture automatically.
+
+To enable pass the required metadata headers in your client:
+
+```html
+X-Project: <project>
+X-Research-Stage: <stage>
+X-Branch-ID: <branch-id>
+```

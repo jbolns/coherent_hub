@@ -9,7 +9,8 @@ Field mapping notes:
   pass to the proxy. `model_version` holds the concrete model string actually dispatched.
 - Cache token counts are read from `metadata.usage_object`; the gateway does not store
   response bodies, so `finish_reason` stays null and `tool_calls_count` stays zero.
-- Strict-Header Contract: Spend log entries MUST carry an explicit project, stage, and session_id.
+- Strict-Header Contract: Spend log entries MUST carry an explicit project, stage, and branch id
+  (`branch_id` / `x-branch-id` — the only session identity; there is no fallback).
   Entries missing any of these requirements or referencing projects outside `PARTICIPATING_PROJECTS`
   or stages outside `VALID_RESEARCH_STAGES` are strictly excluded.
 """
@@ -39,10 +40,9 @@ WITH raw_extract AS (
     SELECT
         request_id,
         COALESCE(
-            NULLIF(metadata->'spend_logs_metadata'->>'session_id', ''),
-            NULLIF(metadata->'spend_logs_metadata'->>'session_id', ''),
-            NULLIF(metadata->'requester_custom_headers'->>'x-session-id', ''),
-            NULLIF(metadata->'headers'->>'x-session-id', '')
+            NULLIF(metadata->'spend_logs_metadata'->>'branch_id', ''),
+            NULLIF(metadata->'requester_custom_headers'->>'x-branch-id', ''),
+            NULLIF(metadata->'headers'->>'x-branch-id', '')
         ) AS session_id,
         COALESCE(
             NULLIF(metadata->'spend_logs_metadata'->>'project', ''),
