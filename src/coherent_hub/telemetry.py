@@ -13,6 +13,7 @@ tests) register explicitly with `register_logger()`.
 
 import asyncio
 import sys
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,7 +22,7 @@ import psycopg
 from litellm.integrations.custom_logger import CustomLogger
 
 from coherent_hub.config import settings
-from coherent_hub.kpi.schema import ensure_schema
+from coherent_hub.kpi.schema import ensure_schema, schema_name
 
 _SCHEMA_READY = False
 
@@ -94,6 +95,7 @@ def _request_header_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
     containers = (
         _as_dict(standard_logging_object.get("metadata")),
         _as_dict(litellm_params.get("metadata")),
+        _as_dict(kwargs.get("metadata")),
     )
 
     resolved: dict[str, Any] = {}
@@ -253,7 +255,9 @@ class CoherentHubLogger(CustomLogger):
             request_id = _first_meaningful(
                 kwargs.get("litellm_call_id"),
                 standard.get("request_id"),
-            )
+                standard.get("id"),
+                getattr(response_obj, "id", None),
+            ) or str(uuid.uuid4())
 
             model = _first_meaningful(kwargs.get("model"), metadata.get("model"), "unknown-model")
             provider = _first_meaningful(
@@ -282,8 +286,19 @@ class CoherentHubLogger(CustomLogger):
             total_tokens = _usage_value(usage, "total_tokens") or prompt_tokens + completion_tokens
 
             prompt_details = getattr(usage, "prompt_tokens_details", None)
-            cache_read_tokens = _usage_value(prompt_details, "cached_tokens")
-            cache_write_tokens = _usage_value(prompt_details, "cache_creation_input_tokens")
+            cache_read_tokens = (
+                _usage_value(prompt_details, "cached_tokens")
+                or _usage_value(prompt_details, "cache_read_tokens")
+                or _usage_value(usage, "cache_read_input_tokens")
+                or _usage_value(usage, "cache_read_tokens")
+            )
+            cache_write_tokens = (
+                _usage_value(prompt_details, "cache_write_tokens")
+                or _usage_value(prompt_details, "cache_creation_tokens")
+                or _usage_value(prompt_details, "cache_creation_input_tokens")
+                or _usage_value(usage, "cache_creation_input_tokens")
+                or _usage_value(usage, "cache_write_tokens")
+            )
 
             cost = _first_meaningful(kwargs.get("response_cost"), 0.0)
             if not cost:
@@ -294,10 +309,11 @@ class CoherentHubLogger(CustomLogger):
             ttft_ms = _milliseconds(start_time, kwargs.get("completion_start_time"))
 
             _ensure_schema_once()
+            schema = schema_name()
             with psycopg.connect(settings.resolved_database_url()) as conn, conn.cursor() as cur:
                 cur.execute(
-                    """
-                    INSERT INTO ai_research.request_events (
+                    f"""
+                    INSERT INTO {schema}.request_events (
                         request_id, source, session_id, project, refactoring_stage, provider,
                         model, model_version, finish_reason, prompt_tokens, completion_tokens,
                         total_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
@@ -309,7 +325,7 @@ class CoherentHubLogger(CustomLogger):
                     )
                     ON CONFLICT (request_id) DO NOTHING
                     RETURNING event_id;
-                    """,
+                    """,  # noqa: S608
                     (
                         request_id,
                         session_id,
@@ -335,33 +351,22 @@ class CoherentHubLogger(CustomLogger):
                     return
 
                 cur.execute(
-                    """
-                    INSERT INTO ai_research.research_sessions (
-                        session_id, project, refactoring_stage, first_seen, last_seen,
+                    f"""
+                    INSERT INTO {schema}.research_sessions (
+                        session_id, project, refactoring_stage,
                         total_requests, total_tokens, total_cost_usd
                     )
-                    VALUES (%s, %s, %s, %s, %s, 1, %s, %s)
-                    ON CONFLICT (session_id) DO UPDATE SET
-                        project = EXCLUDED.project,
+                    VALUES (%s, %s, %s, 1, %s, %s)
+                    ON CONFLICT (project, session_id) DO UPDATE SET
                         refactoring_stage = EXCLUDED.refactoring_stage,
-                        last_seen = GREATEST(
-                            ai_research.research_sessions.last_seen,
-                            EXCLUDED.last_seen
-                        ),
-                        first_seen = LEAST(
-                            ai_research.research_sessions.first_seen,
-                            EXCLUDED.first_seen
-                        ),
-                        total_requests = ai_research.research_sessions.total_requests + 1,
-                        total_tokens = ai_research.research_sessions.total_tokens + EXCLUDED.total_tokens,
-                        total_cost_usd = ai_research.research_sessions.total_cost_usd + EXCLUDED.total_cost_usd;
-                    """,
+                        total_requests = {schema}.research_sessions.total_requests + 1,
+                        total_tokens = {schema}.research_sessions.total_tokens + EXCLUDED.total_tokens,
+                        total_cost_usd = {schema}.research_sessions.total_cost_usd + EXCLUDED.total_cost_usd;
+                    """,  # noqa: S608
                     (
                         session_id,
                         project,
                         stage,
-                        timestamp,
-                        timestamp,
                         total_tokens,
                         cost,
                     ),

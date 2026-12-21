@@ -93,13 +93,13 @@ The hub is vendor-neutral: any OpenAI-compatible client that can attach custom r
 2. **Git Reconciliation (`coherent-hub reconcile`):**
    * Scans repository commit history, flags agent commits (via prefix matching), and correlates commit sizes (`numstat`) with session telemetry.
 
-*(Note: Gateway spend-log offline sync is disabled. See `.ai/ROADMAP.md` items 6–7).*
+*(Note: Gateway spend-log offline sync is available via the CLI but disabled by default. LiteLLM spend logs only persist contract metadata supplied via `spend_logs_metadata`, not ordinary `X-*` headers. See `.ai/ROADMAP.md` items 6–7).*
 
-## Database Storage (`ai_research` Schema)
-PostgreSQL holds the `ai_research` schema alongside LiteLLM operational tables:
-* `request_events`: Raw log of each individual LLM request (`request_id` primary key).
-* `research_sessions`: Aggregated statistics rolled up strictly by `session_id` — the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins directly against `repo_commits.branch`.
-* `repo_commits`: Git commit metrics linked by `commit_hash`.
+## Database Storage (configured research schema, default `ai_research`)
+PostgreSQL holds the research schema alongside LiteLLM operational tables:
+* `request_events`: Raw log of each individual LLM request (`request_id` uniquely identifies an event; `event_id` is the surrogate primary key).
+* `research_sessions`: Aggregated statistics keyed by `(project, session_id)` — `session_id` is the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins against `repo_commits.branch`.
+* `repo_commits`: Git commit metrics keyed by `(project, branch, commit_hash)` so the same commit can retain per-branch attribution.
 * `sync_state`: High-water mark state tracker.
 
 Schema initialization and migrations are fully idempotent and executed via CLI: `uv run coherent-hub init-db`.

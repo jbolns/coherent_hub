@@ -7,7 +7,7 @@ SET
 -- 1. PER-REQUEST AMBIENT EVENTS (Synced automatically from LiteLLM spend logs)
 CREATE TABLE IF NOT EXISTS ai_research.request_events (
     event_id SERIAL PRIMARY KEY,
-    request_id TEXT,
+    request_id TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'gateway_sync',
     session_id VARCHAR(255) NOT NULL,
     project VARCHAR(255) NOT NULL,
@@ -46,19 +46,18 @@ CREATE INDEX IF NOT EXISTS request_events_stage_idx
 -- 2. AUTOMATED SESSION ROLLUPS (Cumulative task-level aggregate)
 CREATE TABLE
     IF NOT EXISTS ai_research.research_sessions (
-        session_id text PRIMARY KEY,
-        project text,
+        session_id text NOT NULL,
+        project text NOT NULL,
         refactoring_stage text NOT NULL DEFAULT 'baseline',
         -- Cumulative human dissonance metrics across *all* commits in this session
         lines_added_by_human integer DEFAULT 0,
         lines_deleted_by_human integer DEFAULT 0,
         commit_count integer DEFAULT 0, -- How many commits were part of this task session
         -- Automatically calculated usage metrics
-        first_seen timestamptz NOT NULL DEFAULT now (),
-        last_seen timestamptz NOT NULL DEFAULT now (),
         total_requests integer NOT NULL DEFAULT 0,
         total_tokens bigint NOT NULL DEFAULT 0,
-        total_cost_usd double precision NOT NULL DEFAULT 0
+        total_cost_usd double precision NOT NULL DEFAULT 0,
+        PRIMARY KEY (project, session_id)
     );
 
 CREATE INDEX IF NOT EXISTS research_sessions_project_idx ON ai_research.research_sessions (project);
@@ -68,12 +67,12 @@ CREATE TABLE IF NOT EXISTS ai_research.repo_commits (
     project text NOT NULL,
     stage text NOT NULL,
     branch text NOT NULL,
-    commit_hash text PRIMARY KEY,
+    commit_hash text NOT NULL,
     committed_at timestamptz,
     is_agent boolean NOT NULL DEFAULT false,
     lines_added integer NOT NULL DEFAULT 0,
     lines_deleted integer NOT NULL DEFAULT 0,
-    recorded_at timestamptz NOT NULL DEFAULT now()
+    PRIMARY KEY (project, branch, commit_hash)
 );
 
 CREATE INDEX IF NOT EXISTS repo_commits_project_idx ON ai_research.repo_commits (project);

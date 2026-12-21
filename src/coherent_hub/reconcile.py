@@ -7,25 +7,22 @@ import psycopg
 from git import GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Repo
 
 from coherent_hub.config import settings
-from coherent_hub.kpi.schema import ensure_schema
+from coherent_hub.kpi.schema import ensure_schema, schema_name
 
 _EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 _UPSERT_SQL = """
-INSERT INTO ai_research.repo_commits (
+INSERT INTO {schema}.repo_commits (
     project, stage, branch, commit_hash, committed_at, is_agent,
-    lines_added, lines_deleted, recorded_at
+    lines_added, lines_deleted
 )
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
-ON CONFLICT (commit_hash) DO UPDATE SET
-    project = EXCLUDED.project,
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (project, branch, commit_hash) DO UPDATE SET
     stage = EXCLUDED.stage,
-    branch = EXCLUDED.branch,
     committed_at = EXCLUDED.committed_at,
     is_agent = EXCLUDED.is_agent,
     lines_added = EXCLUDED.lines_added,
-    lines_deleted = EXCLUDED.lines_deleted,
-    recorded_at = now();
+    lines_deleted = EXCLUDED.lines_deleted;
 """
 
 
@@ -93,7 +90,7 @@ def reconcile_repo(repo_path: str | Path, database_url: str | None = None) -> in
         return 0
 
     url = database_url or settings.resolved_database_url()
-    ensure_schema()
+    ensure_schema(url)
 
     try:
         repo = Repo(path)
@@ -103,13 +100,15 @@ def reconcile_repo(repo_path: str | Path, database_url: str | None = None) -> in
     branch = _current_branch(repo)
     stage = _stage_for_branch(branch)
     processed = 0
+    schema = schema_name()
+    upsert_sql = _UPSERT_SQL.format(schema=schema)
 
     try:
         with psycopg.connect(url) as conn, conn.transaction(), conn.cursor() as cur:
             for commit in repo.iter_commits(rev=branch):
                 added, deleted = _diff_stats(repo, commit)
                 cur.execute(
-                    _UPSERT_SQL,
+                    upsert_sql,
                     (
                         project,
                         stage,

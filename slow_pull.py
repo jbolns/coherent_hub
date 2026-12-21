@@ -44,6 +44,7 @@ def pull_model_with_retry(
 
     Returns:
         True if the model was fully downloaded or verified, False otherwise.
+
     """
     url = f"{OLLAMA_API_BASE}/api/pull"
     payload = {"name": model_name, "stream": True}
@@ -114,7 +115,7 @@ def pull_model_with_retry(
 
 
 def main() -> None:
-    """Iterates over the defined model targets and executes resilient pulls."""
+    """Iterate over the defined model targets and execute resilient pulls."""
     for model in MODELS_TO_PULL:
         success = pull_model_with_retry(model)
         if not success:
