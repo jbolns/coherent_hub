@@ -5,8 +5,7 @@ Deferred work items, organized into a disciplined, dependency-driven execution o
 *Get the test suite green and fix immediate configuration gaps with zero architectural overhead.*
 
 ### 1. Establish `coherent_hub` as the Uniform Default Project
-- **Goal:** Re-introduce `coherent_hub` as a controlled, standardized default project across configuration, direct callbacks, and sync pipelines.
-- **Concept:** Rather than dropping unlabelled requests or relying on scattered legacy defaults, cleanly establish `coherent_hub` as the uniform default project. This ensures internal hub development and testing track reliably against the project itself. Nonetheless, ensure telemetry only happens if a project header is explicitly given. The objective of having a default project is simply clarity. No telemetry should ensue without headers.
+> **[DONE]** `PARTICIPATING_PROJECTS` now defaults to `["coherent_hub"]` in `Settings`, with no project attribution fallback: telemetry only happens when an explicit `X-Project` header names a project in the allow-list; unlisted or missing projects log nothing. This prevents drift if the researcher forgets to update the allow-list when switching repositories.
 
 ### 2. Per-token cost for Cline Pass models
 LiteLLM has no price map for `openai/cline-pass/*`, so `cost_usd` is `0.000000` on every such row and `total_cost_usd` rollups are meaningless. Fixable with no code by adding `input_cost_per_token` / `output_cost_per_token` to those entries in `litellm_config.yaml`.
@@ -19,7 +18,7 @@ Find up-to-date reference costs for Cline Pass models at `https://docs.cline.bot
 ### 3. Repair `LiteLLM_SpendLogs` Prisma drift & align gateway sync with the strict-header contract
 *(Do items in this subsection together)*
 - **Schema Repair:** `public."LiteLLM_SpendLogs"` is missing from the database even though migration tables show applied state. Generate missing DDL (`prisma migrate diff`) and apply it non-destructively. This unblocks `tests/test_sync.py`.
-- **Header Alignment:** Ensure the synchronization path correctly aligns with the uniform default project policy for unlabelled traffic while maintaining proper timestamp and watermark type handling.
+- **Header Alignment:** Ensure the synchronization path enforces the strict-header contract (complete `spend_logs_metadata` only, no project attribution fallback, `PARTICIPATING_PROJECTS` allow-list) while maintaining proper timestamp and watermark type handling.
 - **Spend-Log Linkage:** Find a way to sync spend logs to the other research tables while maintaining spend logs as a second-class citizen. Spend-log data must never take precedence over the header-derived contract, but it should be linked/cross-referenced to header-tracked requests where possible. Investigate standard correlation headers available on live requests: OpenCode currently does **not** send `X-Client-Request-Id`, though it does send `traceparent` and `b3`; also evaluate `request_id` matching and whether any client-side or proxy-side header forwarding can supply a stable correlation key.
 
 ### 4. Fix known-failing tests

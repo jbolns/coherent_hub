@@ -73,7 +73,8 @@ class Settings(BaseSettings):
         research_schema (str): Database schema name for research metrics.
         valid_research_stages (list[str]): Permitted refactoring stages tracked by the hub.
         ai_commit_prefix (str): Passive Git commit-message prefix used to identify agent commits.
-        participating_projects (list[str]): Required allow-list of projects; empty captures nothing.
+        participating_projects (list[str]): Required allow-list of projects, defaulting to the
+            hub itself; empty captures nothing.
         sync_batch_size (int): Maximum spend-log rows processed per synchronization batch.
         sync_overlap_minutes (int): Watermark overlap used to make incremental sync safe.
 
@@ -96,7 +97,7 @@ class Settings(BaseSettings):
         "ontology",
     ]
     ai_commit_prefix: str = "AI:"
-    participating_projects: list[str] = []
+    participating_projects: list[str] = ["coherent_hub"]
     sync_batch_size: int = 500
     sync_overlap_minutes: int = 5
 

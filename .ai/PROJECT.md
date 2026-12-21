@@ -29,7 +29,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
   - `X-Research-Stage`
   - `X-Branch-ID` (the ONLY branch identity: the manually maintained branch/task slug)
 - All three fields are mandatory. Omitting any of them completely disables tracking for that request. There are **no fallbacks**: conversation-level session ids chained by the gateway (or a plain `X-Session-ID`) are ignored, so sessions aggregate strictly per branch lifecycle. Stage is always header-supplied and never inferred from branch names.
-- Repositories must match the `PARTICIPATING_PROJECTS` whitelist defined in `.env`.
+- Repositories must match the `PARTICIPATING_PROJECTS` allow-list (defined in `.env`, defaulting to `["coherent_hub"]`); a header naming an unlisted project is rejected rather than attributed elsewhere.
 
 ## Secrets & Configuration Notes
 - Stored in `.env` (never commit or expose).

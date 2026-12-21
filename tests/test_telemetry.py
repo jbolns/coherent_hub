@@ -42,7 +42,7 @@ import psycopg
 import pytest
 from litellm.types.utils import Choices, Message, ModelResponse, Usage
 
-from coherent_hub.config import settings
+from coherent_hub.config import Settings, settings
 from coherent_hub.telemetry import (
     CoherentHubLogger,
     _header_contract,
@@ -58,6 +58,11 @@ requires_participation = pytest.mark.skipif(
     TEST_PROJECT not in settings.participating_projects,
     reason=f"{TEST_PROJECT!r} is absent from PARTICIPATING_PROJECTS, so telemetry is off.",
 )
+
+
+def test_default_participating_projects_is_hub():
+    """The hub itself is the default participating project."""
+    assert Settings.model_fields["participating_projects"].default == [TEST_PROJECT]
 
 
 @pytest.fixture
@@ -549,3 +554,30 @@ def test_non_participating_project_writes_nothing(cleanup, db_url):
     assert _event_for_request(db_url, response.id) is None, (
         "Request from a non-participating project was captured."
     )
+
+
+@requires_participation
+def test_newly_whitelisted_project_captures(cleanup, db_url, monkeypatch):
+    """Adding a project to PARTICIPATING_PROJECTS enables telemetry for it."""
+    project = "this_pretty_website"
+    assert project not in settings.participating_projects
+    monkeypatch.setattr(
+        settings, "participating_projects", [*settings.participating_projects, project]
+    )
+    branch_id = _sentinel("newproject")
+    kwargs = cleanup(
+        _proxy_kwargs(request_headers=_contract_headers(branch_id, TEST_STAGE, project=project)),
+        branch_id,
+    )
+    response = _response_obj()
+    start_time, end_time = _one_second_window()
+
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
+
+    event = _event_for_request(db_url, response.id)
+    assert event is not None, "Newly whitelisted project was not captured."
+    assert event[1] == project
+
+    session = _session_row(db_url, branch_id)
+    assert session is not None
+    assert session[0] == project
