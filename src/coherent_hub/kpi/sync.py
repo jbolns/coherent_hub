@@ -11,11 +11,12 @@ Field mapping notes:
 - Cache token counts are read from `metadata.usage_object`; both provider-native and
   OpenAI-style cache token fields are supported.
 - Strict-Header Contract: Spend log entries MUST carry an explicit project, stage, and branch id
-  (`branch_id` / `x-branch-id` — the only branch identity; there is no fallback).
-  Entries missing any of these requirements or referencing projects outside `PARTICIPATING_PROJECTS`
-  or stages outside `VALID_RESEARCH_STAGES` are strictly excluded.
-- LiteLLM spend logs only persist headers supplied via `spend_logs_metadata`; ordinary
-  `X-*` headers are captured by the direct callback, not by offline spend-log sync.
+  as a complete `metadata.spend_logs_metadata` object (`project`, `refactoring_stage`,
+  `branch_id`). There is no fallback to raw headers, aliases, or partial objects. Entries
+  missing any field, or referencing projects outside `PARTICIPATING_PROJECTS` or stages
+  outside `VALID_RESEARCH_STAGES`, are strictly excluded.
+- LiteLLM spend logs persist `spend_logs_metadata`; ordinary `X-*` headers are captured by the
+  direct callback, not by offline spend-log sync.
 """
 
 from __future__ import annotations
@@ -42,23 +43,9 @@ _SELECT_SQL = """
 WITH raw_extract AS (
     SELECT
         request_id,
-        COALESCE(
-            NULLIF(btrim(metadata->'spend_logs_metadata'->>'branch_id'), ''),
-            NULLIF(btrim(metadata->'requester_custom_headers'->>'x-branch-id'), ''),
-            NULLIF(btrim(metadata->'headers'->>'x-branch-id'), '')
-        ) AS branch_id,
-        COALESCE(
-            NULLIF(btrim(metadata->'spend_logs_metadata'->>'project'), ''),
-            NULLIF(btrim(metadata->'requester_custom_headers'->>'x-project'), ''),
-            NULLIF(btrim(metadata->'headers'->>'x-project'), ''),
-            NULLIF(btrim(metadata->>'user_api_key_project_alias'), '')
-        ) AS project,
-        LOWER(BTRIM(COALESCE(
-            NULLIF(metadata->'spend_logs_metadata'->>'refactoring_stage', ''),
-            NULLIF(metadata->'spend_logs_metadata'->>'stage', ''),
-            NULLIF(metadata->'requester_custom_headers'->>'x-research-stage', ''),
-            NULLIF(metadata->'headers'->>'x-research-stage', '')
-        ))) AS refactoring_stage,
+        NULLIF(btrim(metadata->'spend_logs_metadata'->>'branch_id'), '') AS branch_id,
+        NULLIF(btrim(metadata->'spend_logs_metadata'->>'project'), '') AS project,
+        LOWER(NULLIF(btrim(metadata->'spend_logs_metadata'->>'refactoring_stage'), '')) AS refactoring_stage,
         LEFT(COALESCE(
             NULLIF(custom_llm_provider, ''),
             NULLIF(split_part(COALESCE(model, ''), '/', 1), ''),
@@ -373,9 +360,7 @@ def sync_spend_logs(database_url: str | None = None, batch_size: int | None = No
                 batch_inserted, branch_keys, max_start = _insert_events(conn, rows)
                 _refresh_sessions(conn, branch_keys)
 
-                if max_start is not None and (
-                    high_watermark is None or max_start > high_watermark
-                ):
+                if max_start is not None and (high_watermark is None or max_start > high_watermark):
                     high_watermark = max_start
                 _write_state(conn, high_watermark, len(rows))
                 inserted += batch_inserted
@@ -383,9 +368,7 @@ def sync_spend_logs(database_url: str | None = None, batch_size: int | None = No
                 last_row = rows[-1]
                 last_created_at = last_row[-1]
                 cursor_ts = (
-                    _ensure_utc(last_created_at)
-                    if isinstance(last_created_at, datetime)
-                    else None
+                    _ensure_utc(last_created_at) if isinstance(last_created_at, datetime) else None
                 )
                 cursor_request_id = last_row[0]
 

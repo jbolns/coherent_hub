@@ -3,42 +3,35 @@
 Request telemetry is admitted only when the caller names an explicit branch id and
 stage — the contract headers act as a strict on/off switch, and `X-Branch-ID` is the
 ONLY branch identity (no `X-Session-ID` fallback, no conversation-level ids chained
-by the gateway). The direct callback supports two delivery styles:
+by the gateway). The direct callback requires **client headers** (the researcher's
+live setup) — configured in the LLM client, they arrive verbatim and LiteLLM preserves
+them for logging in
+`standard_logging_object["metadata"]["requester_custom_headers"]` and
+`litellm_params["metadata"]["headers"]`:
 
-1. **Client headers** (the researcher's live setup) — configured in the LLM client,
-   they arrive verbatim and LiteLLM preserves them for logging in
-   `standard_logging_object["metadata"]["requester_custom_headers"]` and
-   `litellm_params["metadata"]["headers"]`:
+    X-Branch-ID: <branch-or-task-slug>
+    X-Research-Stage: <stage>
+    X-Project: <project>
 
-       X-Branch-ID: <branch-or-task-slug>
-       X-Research-Stage: <stage>
-       X-Project: <project>
+One research session spans one branch lifecycle, so `research_sessions.branch_id`
+holds the branch slug and joins directly against `repo_commits.branch_id`. All three
+fields are required. There is deliberately **no** project default: a request with
+branch and stage but no project fails Barrier 1 rather than being silently attributed
+to a default project, which is what keeps data from different projects mixing.
 
-   One research session spans one branch lifecycle, so `research_sessions.branch_id`
-   holds the branch slug and joins directly against `repo_commits.branch_id`. All three
-   fields are required. There is deliberately **no** project default: a request with
-   branch and stage but no project fails Barrier 1 rather than being silently attributed
-   to a default project, which is what keeps data from different projects mixing.
-
-2. **Spend-logs metadata** — a single LiteLLM header carrying JSON, parsed by the proxy
-   into `metadata["spend_logs_metadata"]`:
-
-       x-litellm-spend-logs-metadata: {"branch_id": "<slug>", "refactoring_stage":
-                                       "<stage>", "project": "<project>"}
-
-The direct callback accepts both styles; offline gateway spend-log sync only sees
-`spend_logs_metadata`, because LiteLLM does not persist ordinary `X-*` headers in spend
-logs. When both are present the spend-logs entry wins, because it is the more specific
-per-request override. Omitting both switches telemetry off, so absence is asserted as
-carefully as presence.
+`metadata["spend_logs_metadata"]` is not a substitute for the headers in the direct
+callback: a request without all three headers is dropped even if that metadata object
+is complete, and its values never override or complete the headers. Offline gateway
+spend-log sync only sees `spend_logs_metadata`, because LiteLLM does not persist
+ordinary `X-*` headers in spend logs.
 
 LiteLLM chains vendor-pattern headers (`^x-.+-session-id$`, e.g. `x-<vendor>-session-id`)
 into `metadata["session_id"]`; telemetry deliberately ignores that value — only
 `branch_id` / `x-branch-id` establishes branch identity, which never matches the
 chaining pattern and therefore always survives verbatim.
 
-Assertions are keyed on the unique `litellm_call_id` rather than on row counts, because
-this gateway serves live traffic while the suite runs.
+Assertions are keyed on the response id, which is the request id LiteLLM writes to
+`LiteLLM_SpendLogs` and what `ON CONFLICT (request_id)` de-duplicates on.
 """
 
 import uuid
@@ -52,8 +45,9 @@ from litellm.types.utils import Choices, Message, ModelResponse, Usage
 from coherent_hub.config import settings
 from coherent_hub.telemetry import (
     CoherentHubLogger,
-    _extract_metadata,
+    _header_contract,
     _request_header_metadata,
+    _spend_log_request_id,
 )
 
 TEST_PROJECT = "coherent_hub"
@@ -74,7 +68,7 @@ def db_url() -> str:
 
 @pytest.fixture
 def cleanup(db_url: str):
-    """Yield a registrar that removes everything a test writes, keyed by call id."""
+    """Yield a registrar that removes everything a test writes, keyed by branch id."""
     call_ids: list[str] = []
     branch_ids: list[str] = []
 
@@ -88,10 +82,13 @@ def cleanup(db_url: str):
     yield _register
 
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
-        if call_ids:
+        if call_ids or branch_ids:
             cur.execute(
-                "DELETE FROM ai_research.request_events WHERE request_id = ANY(%s);",
-                (call_ids,),
+                """
+                DELETE FROM ai_research.request_events
+                WHERE request_id = ANY(%s) OR branch_id = ANY(%s);
+                """,
+                (call_ids, branch_ids),
             )
         if branch_ids:
             cur.execute(
@@ -114,9 +111,7 @@ def _proxy_kwargs(
     """Build success-callback kwargs shaped exactly as the LiteLLM proxy delivers them.
 
     `standard_logging_object["session_id"]` is an empty string unless
-    `litellm.request_correlation_in_logs` is enabled. That blank placeholder used to
-    overwrite the header-supplied session id during the metadata merge, which silently
-    dropped every request at the session barrier.
+    `litellm.request_correlation_in_logs` is enabled.
 
     `request_headers` reproduces both places LiteLLM keeps the caller's headers: the
     custom `x-` subset in `requester_custom_headers`, and the full auth-stripped set in
@@ -132,7 +127,11 @@ def _proxy_kwargs(
         slo_metadata["requester_custom_headers"] = {
             name: value for name, value in lowered.items() if name.startswith("x-")
         }
-        lp_metadata["headers"] = {"host": "localhost:4000", "content-type": "application/json", **lowered}
+        lp_metadata["headers"] = {
+            "host": "localhost:4000",
+            "content-type": "application/json",
+            **lowered,
+        }
     return {
         "litellm_call_id": f"call-{uuid.uuid4()}",
         "model": "gemini/gemini-3.5-flash-lite",
@@ -176,8 +175,8 @@ def _one_second_window() -> tuple[datetime, datetime]:
     return end_time - timedelta(seconds=1), end_time
 
 
-def _event_for_call(db_url: str, call_id: str) -> tuple | None:
-    """Return the request event stored for one LiteLLM call id, if any."""
+def _event_for_request(db_url: str, request_id: str) -> tuple | None:
+    """Return the request event stored for one request id, if any."""
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -186,7 +185,7 @@ def _event_for_call(db_url: str, call_id: str) -> tuple | None:
             FROM ai_research.request_events
             WHERE request_id = %s;
             """,
-            (call_id,),
+            (request_id,),
         )
         return cur.fetchone()
 
@@ -205,20 +204,18 @@ def _session_row(db_url: str, branch_id: str) -> tuple | None:
         return cur.fetchone()
 
 
-def test_blank_proxy_session_id_does_not_clobber_header_value():
-    """The proxy's blank session_id placeholder must not overwrite the branch id."""
+def test_contract_ignores_blank_proxy_session_id_placeholder():
+    """The proxy's blank session_id placeholder must not affect the header contract."""
     branch_id = _sentinel("merge")
-    kwargs = _proxy_kwargs(
-        {"branch_id": branch_id, "refactoring_stage": TEST_STAGE, "project": TEST_PROJECT}
-    )
+    kwargs = _proxy_kwargs(request_headers=_contract_headers(branch_id, TEST_STAGE))
 
-    merged = _extract_metadata(kwargs)
+    contract = _header_contract(kwargs)
 
-    assert merged["branch_id"] == branch_id, (
-        "standard_logging_object['session_id'] == '' clobbered the explicit branch id."
-    )
-    assert merged["refactoring_stage"] == TEST_STAGE
-    assert merged["project"] == TEST_PROJECT
+    assert contract == {
+        "branch_id": branch_id,
+        "refactoring_stage": TEST_STAGE,
+        "project": TEST_PROJECT,
+    }
 
 
 def test_request_header_metadata_maps_contract_aliases():
@@ -236,9 +233,7 @@ def test_request_header_metadata_maps_contract_aliases():
 
 def test_request_header_metadata_omits_absent_project():
     """A request without X-Project yields no project key at all."""
-    kwargs = _proxy_kwargs(
-        request_headers=_contract_headers("task-42", "baseline", project=None)
-    )
+    kwargs = _proxy_kwargs(request_headers=_contract_headers("task-42", "baseline", project=None))
 
     resolved = _request_header_metadata(kwargs)
 
@@ -262,31 +257,32 @@ def test_request_header_metadata_ignores_session_id_header():
     assert "branch_id" not in resolved
 
 
-def test_contract_headers_fill_metadata_left_blank_by_proxy():
-    """Client headers supply the branch and stage the proxy left empty."""
-    kwargs = _proxy_kwargs(request_headers=_contract_headers("task-42", "baseline"))
+def test_request_id_matches_litellm_spend_logs_priority():
+    """The callback's request id must match the id LiteLLM writes to SpendLogs."""
+    response = _response_obj()
+    kwargs = _proxy_kwargs(request_headers=_contract_headers("task-42", TEST_STAGE))
+    kwargs["standard_logging_object"]["id"] = "slo-id"
 
-    merged = _extract_metadata(kwargs)
+    request_id = _spend_log_request_id(kwargs, response, kwargs["standard_logging_object"])
 
-    assert merged["branch_id"] == "task-42", (
-        "x-branch-id was not lifted out of the preserved request headers."
-    )
-    assert merged["refactoring_stage"] == "baseline"
+    assert request_id == response.id
+    assert request_id != kwargs["litellm_call_id"]
 
 
 @requires_participation
 def test_contract_headers_capture_request_and_session(cleanup, db_url):
     """X-Branch-ID, X-Research-Stage and X-Project alone capture a request."""
     branch_id = _sentinel("contracthdr")
+    response = _response_obj()
     kwargs = cleanup(
         _proxy_kwargs(request_headers=_contract_headers(branch_id, TEST_STAGE)),
         branch_id,
     )
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    event = _event_for_call(db_url, kwargs["litellm_call_id"])
+    event = _event_for_request(db_url, response.id)
     assert event is not None, "Request carrying only the contract headers was not captured."
     assert event[0] == branch_id
     assert event[1] == TEST_PROJECT
@@ -299,25 +295,56 @@ def test_contract_headers_capture_request_and_session(cleanup, db_url):
 
 
 @requires_participation
-def test_spend_logs_metadata_outranks_custom_headers(cleanup, db_url):
-    """The specific per-request spend-logs entry wins over ambient client headers."""
+def test_spend_logs_metadata_does_not_override_headers(cleanup, db_url):
+    """Contract headers are authoritative; spend_logs_metadata cannot retarget a request."""
     header_branch = _sentinel("ambient")
     override_branch = _sentinel("override")
+    kwargs = _proxy_kwargs(
+        {
+            "branch_id": override_branch,
+            "refactoring_stage": "readability",
+            "project": OUTSIDER_PROJECT,
+        },
+        request_headers=_contract_headers(header_branch, "baseline"),
+    )
+    cleanup(kwargs, header_branch)
+    cleanup(kwargs, override_branch)
+    response = _response_obj()
+    start_time, end_time = _one_second_window()
+
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
+
+    event = _event_for_request(db_url, response.id)
+    assert event is not None
+    assert event[0] == header_branch, "spend_logs_metadata overrode the contract headers."
+    assert event[1] == TEST_PROJECT
+    assert event[2] == "baseline"
+    assert _session_row(db_url, override_branch) is None
+
+
+@requires_participation
+def test_spend_logs_metadata_without_headers_writes_nothing(cleanup, db_url):
+    """A complete spend-logs metadata object cannot turn telemetry on without the headers."""
+    override_branch = _sentinel("metadataonly")
     kwargs = cleanup(
         _proxy_kwargs(
-            {"branch_id": override_branch, "refactoring_stage": TEST_STAGE},
-            request_headers=_contract_headers(header_branch, "baseline"),
+            {
+                "branch_id": override_branch,
+                "refactoring_stage": TEST_STAGE,
+                "project": TEST_PROJECT,
+            }
         ),
         override_branch,
     )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    event = _event_for_call(db_url, kwargs["litellm_call_id"])
-    assert event is not None
-    assert event[0] == override_branch, "spend_logs_metadata did not outrank the headers."
-    assert _event_for_call(db_url, header_branch) is None
+    assert _event_for_request(db_url, response.id) is None, (
+        "spend_logs_metadata activated telemetry without the contract headers."
+    )
+    assert _session_row(db_url, override_branch) is None
 
 
 @requires_participation
@@ -346,11 +373,12 @@ def test_session_id_sources_are_ignored(cleanup, db_url):
         ),
         branch_id,
     )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    event = _event_for_call(db_url, kwargs["litellm_call_id"])
+    event = _event_for_request(db_url, response.id)
     assert event is not None
     assert event[0] == branch_id, "Session-id sources were not ignored in favour of X-Branch-ID."
     assert _session_row(db_url, ignored_session) is None
@@ -369,11 +397,12 @@ def test_session_id_header_without_branch_writes_nothing(cleanup, db_url):
             }
         )
     )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
+    assert _event_for_request(db_url, response.id) is None, (
         "Request carrying X-Session-ID but no X-Branch-ID was captured."
     )
     assert _session_row(db_url, ignored_session) is None
@@ -384,20 +413,17 @@ def test_header_contract_captures_request_and_session(cleanup, db_url):
     """A header carrying branch, stage and project yields one event and one rollup."""
     branch_id = _sentinel("capture")
     kwargs = cleanup(
-        _proxy_kwargs(
-            {
-                "branch_id": branch_id,
-                "refactoring_stage": TEST_STAGE,
-                "project": TEST_PROJECT,
-            }
-        ),
+        _proxy_kwargs(request_headers=_contract_headers(branch_id, TEST_STAGE)),
         branch_id,
     )
+    assert "spend_logs_metadata" not in kwargs["standard_logging_object"]["metadata"]
+    assert "spend_logs_metadata" not in kwargs["litellm_params"]["metadata"]
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    event = _event_for_call(db_url, kwargs["litellm_call_id"])
+    event = _event_for_request(db_url, response.id)
     assert event is not None, "Header-bearing request was not written to request_events."
     assert event[0] == branch_id
     assert event[1] == TEST_PROJECT
@@ -414,23 +440,24 @@ def test_header_contract_captures_request_and_session(cleanup, db_url):
     assert session[2] == 1
     assert session[3] == 9
 
-    # Replaying the same LiteLLM call id must neither duplicate the event nor inflate
+    # Replaying the same LiteLLM call must neither duplicate the event nor inflate
     # the rollup, because the session increment is guarded by the request_id upsert.
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
     replayed = _session_row(db_url, branch_id)
     assert replayed[2] == 1, "Replayed callback inflated the session rollup."
 
 
 @requires_participation
 def test_missing_header_writes_nothing(cleanup, db_url):
-    """Neither contract present switches telemetry off: nothing may be stored."""
+    """No contract headers present switches telemetry off: nothing may be stored."""
     kwargs = cleanup(_proxy_kwargs())
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
-        "Request carrying no contract header of either kind was captured."
+    assert _event_for_request(db_url, response.id) is None, (
+        "Request carrying no contract headers was captured."
     )
 
 
@@ -438,11 +465,12 @@ def test_missing_header_writes_nothing(cleanup, db_url):
 def test_stage_header_without_branch_header_writes_nothing(cleanup, db_url):
     """A stage header alone is not enough; the branch header must be present too."""
     kwargs = cleanup(_proxy_kwargs(request_headers={"X-Research-Stage": TEST_STAGE}))
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
+    assert _event_for_request(db_url, response.id) is None, (
         "Request carrying only X-Research-Stage was captured."
     )
 
@@ -450,16 +478,17 @@ def test_stage_header_without_branch_header_writes_nothing(cleanup, db_url):
 @requires_participation
 def test_branch_and_stage_headers_without_project_writes_nothing(cleanup, db_url):
     """Branch and stage alone must fail Barrier 1; project is never defaulted."""
+    branch_id = _sentinel("noproject")
     kwargs = cleanup(
-        _proxy_kwargs(
-            request_headers=_contract_headers(_sentinel("noproject"), TEST_STAGE, project=None)
-        )
+        _proxy_kwargs(request_headers=_contract_headers(branch_id, TEST_STAGE, project=None)),
+        branch_id,
     )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
+    assert _event_for_request(db_url, response.id) is None, (
         "Request with branch and stage but no project was captured. Project must be "
         "declared explicitly, never defaulted."
     )
@@ -467,34 +496,36 @@ def test_branch_and_stage_headers_without_project_writes_nothing(cleanup, db_url
 
 @requires_participation
 def test_branch_id_without_stage_writes_nothing(cleanup, db_url):
-    """A branch id alone is not enough; the stage must be present too."""
-    kwargs = cleanup(_proxy_kwargs({"branch_id": _sentinel("nostage"), "project": TEST_PROJECT}))
+    """A branch header alone is not enough; the stage header must be present too."""
+    branch_id = _sentinel("nostage")
+    kwargs = cleanup(
+        _proxy_kwargs(request_headers={"X-Branch-ID": branch_id, "X-Project": TEST_PROJECT}),
+        branch_id,
+    )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
-        "Request carrying a branch id but no refactoring_stage was captured."
+    assert _event_for_request(db_url, response.id) is None, (
+        "Request carrying X-Branch-ID but no X-Research-Stage was captured."
     )
 
 
 @requires_participation
 def test_stage_outside_whitelist_writes_nothing(cleanup, db_url):
     """A stage outside VALID_RESEARCH_STAGES must be rejected."""
+    branch_id = _sentinel("badstage")
     kwargs = cleanup(
-        _proxy_kwargs(
-            {
-                "branch_id": _sentinel("badstage"),
-                "refactoring_stage": "not-a-research-stage",
-                "project": TEST_PROJECT,
-            }
-        )
+        _proxy_kwargs(request_headers=_contract_headers(branch_id, "not-a-research-stage")),
+        branch_id,
     )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
+    assert _event_for_request(db_url, response.id) is None, (
         "Request carrying an unrecognised refactoring_stage was captured."
     )
 
@@ -503,20 +534,18 @@ def test_stage_outside_whitelist_writes_nothing(cleanup, db_url):
 def test_non_participating_project_writes_nothing(cleanup, db_url):
     """A project outside PARTICIPATING_PROJECTS must be rejected before anything else."""
     assert OUTSIDER_PROJECT not in settings.participating_projects
+    branch_id = _sentinel("outsider")
     kwargs = cleanup(
         _proxy_kwargs(
-            {
-                "branch_id": _sentinel("outsider"),
-                "refactoring_stage": TEST_STAGE,
-                "project": OUTSIDER_PROJECT,
-            }
-        )
+            request_headers=_contract_headers(branch_id, TEST_STAGE, project=OUTSIDER_PROJECT)
+        ),
+        branch_id,
     )
+    response = _response_obj()
     start_time, end_time = _one_second_window()
 
-    CoherentHubLogger().log_success_event(kwargs, _response_obj(), start_time, end_time)
+    CoherentHubLogger().log_success_event(kwargs, response, start_time, end_time)
 
-    assert _event_for_call(db_url, kwargs["litellm_call_id"]) is None, (
+    assert _event_for_request(db_url, response.id) is None, (
         "Request from a non-participating project was captured."
     )
-

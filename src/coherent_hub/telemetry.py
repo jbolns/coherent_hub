@@ -45,27 +45,7 @@ def _first_meaningful(*values: Any) -> Any:
     return None
 
 
-def _is_blank(value: Any) -> bool:
-    """Return True when a metadata value carries no information.
-
-    The proxy injects empty placeholders for fields it never populated — notably
-    `standard_logging_object["session_id"]`, which is `""` unless
-    `litellm.request_correlation_in_logs` is enabled. Those placeholders must not
-    overwrite an explicit value the researcher supplied.
-    """
-    if value is None:
-        return True
-    if isinstance(value, str):
-        return not value.strip()
-    return False
-
-
-_NESTED_METADATA_KEYS = (
-    "spend_logs_metadata",
-    "requester_metadata",
-    "user_api_key_metadata",
-    "key_metadata",
-)
+_CONTRACT_KEYS = ("branch_id", "refactoring_stage", "project")
 
 # Metadata containers that hold the caller's raw request headers. LiteLLM keeps the
 # client's custom `x-` headers in `requester_custom_headers` and the full (auth-stripped)
@@ -78,7 +58,7 @@ _HEADER_CONTAINER_KEYS = ("requester_custom_headers", "headers")
 # — its generic matcher is `^x-.+-session-id$`, which requires a vendor segment such as
 # `x-<vendor>-session-id` — but it does preserve them verbatim for logging, so they are
 # read here instead. `x-branch-id` carries the manually maintained branch/task slug and
-# is the ONLY branch identity: the headers act as a strict on/off switch,
+# is the ONLY branch identity: the three contract values act as a strict on/off switch,
 # conversation-level ids chained by the gateway are ignored, and
 # `research_sessions.branch_id` joins directly against `repo_commits.branch_id`.
 _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
@@ -86,6 +66,16 @@ _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "refactoring_stage": ("x-research-stage",),
     "project": ("x-project",),
 }
+
+
+def _complete_contract(values: dict[str, Any]) -> dict[str, str] | None:
+    """Return the three contract fields only when all are explicitly supplied."""
+    contract: dict[str, str] = {}
+    for key in _CONTRACT_KEYS:
+        value = values.get(key)
+        if isinstance(value, str) and value.strip():
+            contract[key] = value.strip()
+    return contract if set(contract) == set(_CONTRACT_KEYS) else None
 
 
 def _request_header_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -113,45 +103,38 @@ def _request_header_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
     return resolved
 
 
-def _extract_metadata(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Merge LiteLLM metadata from all known callback locations.
+def _header_contract(kwargs: dict[str, Any]) -> dict[str, str] | None:
+    """Return the contract only when all three client headers are present.
 
-    Values are resolved first-meaningful-wins. An explicit `spend_logs_metadata` entry
-    outranks the caller's plain request headers, which in turn fill in anything the proxy
-    left blank. Blank proxy placeholders never overwrite a meaningful value.
+    The headers are the sole on/off switch for the direct callback. No default,
+    metadata alias, or spend-logs fallback may complete a missing header.
     """
-    standard_logging_object = _as_dict(kwargs.get("standard_logging_object"))
-    litellm_params = _as_dict(kwargs.get("litellm_params"))
-    sources = [
-        _as_dict(standard_logging_object.get("metadata")),
-        standard_logging_object,
-        _as_dict(litellm_params.get("metadata")),
-        _as_dict(kwargs.get("metadata")),
-        _as_dict(kwargs.get("requester_metadata")),
-    ]
+    return _complete_contract(_request_header_metadata(kwargs))
 
-    merged: dict[str, Any] = {}
-    for source in sources:
-        for key in _NESTED_METADATA_KEYS:
-            for nested_key, nested_value in _as_dict(source.get(key)).items():
-                if _is_blank(nested_value):
-                    continue
-                merged.setdefault(nested_key, nested_value)
-        for key, value in source.items():
-            # Never let a blank proxy placeholder clobber an explicit value already
-            # lifted out of `spend_logs_metadata`. `standard_logging_object["session_id"]`
-            # is "" unless request_correlation_in_logs is enabled, and letting it win
-            # would silently drop every request at the session barrier.
-            if _is_blank(value) and key in merged and not _is_blank(merged[key]):
-                continue
-            merged[key] = value
 
-    # The researcher's client headers (X-Branch-ID / X-Research-Stage / X-Project) fill
-    # in whatever the proxy did not supply. LiteLLM preserves them but never chains on them.
-    for key, value in _request_header_metadata(kwargs).items():
-        if key not in merged or _is_blank(merged[key]):
-            merged[key] = value
-    return merged
+def _response_id(response_obj: Any) -> Any:
+    """Return the provider response id from object-like or dictionary-like responses."""
+    if isinstance(response_obj, dict):
+        return response_obj.get("id")
+    return getattr(response_obj, "id", None)
+
+
+def _spend_log_request_id(
+    kwargs: dict[str, Any], response_obj: Any, standard_logging_object: dict[str, Any]
+) -> str:
+    """Return the same request id LiteLLM writes to `LiteLLM_SpendLogs`.
+
+    LiteLLM resolves the spend-log id from the provider response id first, then the
+    standard logging object id, and only then the internal `litellm_call_id`. Matching
+    that order is what lets `ON CONFLICT (request_id)` de-duplicate direct callback rows
+    against offline gateway sync instead of counting the same request twice.
+    """
+    request_id = _first_meaningful(
+        _response_id(response_obj),
+        standard_logging_object.get("id"),
+        kwargs.get("litellm_call_id"),
+    )
+    return str(request_id) if request_id is not None else str(uuid.uuid4())
 
 
 def _usage_value(usage: Any, field: str) -> int:
@@ -204,65 +187,38 @@ class CoherentHubLogger(CustomLogger):
     def log_success_event(self, kwargs, response_obj, start_time, end_time):
         """Capture successful synchronous LLM calls and save telemetry."""
         try:
-            metadata = _extract_metadata(kwargs)
             standard = _as_dict(kwargs.get("standard_logging_object"))
             model_info = _as_dict(kwargs.get("model_info"))
 
-            # No default. The project must be declared explicitly — via the X-Project
-            # header, spend_logs_metadata, or the virtual key's project alias. Falling
-            # back to DEFAULT_PROJECT here would silently attribute unrelated traffic to
-            # one project and make Barrier 1 unable to ever reject anything.
-            project = _first_meaningful(
-                metadata.get("project"),
-                metadata.get("project_name"),
-                metadata.get("user_api_key_project_alias"),
-            )
+            # Barrier 1: all three contract headers must be present. The headers are
+            # the sole on/off switch; nothing is defaulted or filled from metadata.
+            contract = _header_contract(kwargs)
+            if contract is None:
+                return
 
-            # Barrier 1: Project must be in the participating whitelist
+            project = contract["project"]
             if project not in settings.participating_projects:
                 return
 
-            # The branch identity comes exclusively from X-Branch-ID (or the spend-logs
-            # `branch_id` key). Conversation-level ids that the gateway chains from
-            # vendor `x-*-session-id` headers are deliberately NOT consulted: the
-            # contract headers act as a strict on/off switch, and one research session
-            # spans one branch lifecycle so that `research_sessions.branch_id` joins
-            # directly against `repo_commits.branch_id`.
-            explicit_branch_id = _first_meaningful(
-                metadata.get("branch_id"),
-                metadata.get("x-branch-id"),
-            )
-            explicit_stage = _first_meaningful(
-                metadata.get("refactoring_stage"),
-                metadata.get("stage"),
-                metadata.get("x-research-stage"),
-                standard.get("refactoring_stage"),
-                standard.get("stage"),
-            )
-
-            # Barrier 2: Branch and stage must both be present for participating projects
-            if not explicit_branch_id or not explicit_stage:
-                return
-
-            stage = str(explicit_stage).strip().lower()
+            # The branch identity comes exclusively from X-Branch-ID. Conversation-level
+            # ids that the gateway chains from vendor `x-*-session-id` headers are
+            # deliberately NOT consulted: the contract headers act as a strict on/off
+            # switch, and one research session spans one branch lifecycle so that
+            # `research_sessions.branch_id` joins directly against
+            # `repo_commits.branch_id`.
+            stage = contract["refactoring_stage"].lower()
             if stage not in settings.valid_research_stages:
                 return
 
-            branch_id = str(explicit_branch_id).strip()
+            branch_id = contract["branch_id"]
             timestamp = _ensure_aware(
                 end_time if isinstance(end_time, datetime) else datetime.now(timezone.utc)
             )
-            request_id = _first_meaningful(
-                kwargs.get("litellm_call_id"),
-                standard.get("request_id"),
-                standard.get("id"),
-                getattr(response_obj, "id", None),
-            ) or str(uuid.uuid4())
+            request_id = _spend_log_request_id(kwargs, response_obj, standard)
 
-            model = _first_meaningful(kwargs.get("model"), metadata.get("model"), "unknown-model")
+            model = _first_meaningful(kwargs.get("model"), "unknown-model")
             provider = _first_meaningful(
                 kwargs.get("custom_llm_provider"),
-                metadata.get("custom_llm_provider"),
                 model.split("/")[0] if "/" in str(model) else None,
                 "unknown",
             )

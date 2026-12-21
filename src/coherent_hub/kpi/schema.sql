@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS ai_research.request_events (
     source TEXT NOT NULL DEFAULT 'gateway_sync',
     branch_id VARCHAR(255) NOT NULL,
     project VARCHAR(255) NOT NULL,
-    refactoring_stage VARCHAR(100) NOT NULL DEFAULT 'baseline',
+    refactoring_stage VARCHAR(100) NOT NULL,
     provider VARCHAR(50),
     model VARCHAR(100),
     model_version VARCHAR(100),
@@ -48,7 +48,7 @@ CREATE TABLE
     IF NOT EXISTS ai_research.research_sessions (
         branch_id text NOT NULL,
         project text NOT NULL,
-        refactoring_stage text NOT NULL DEFAULT 'baseline',
+        refactoring_stage text NOT NULL,
         -- Cumulative human dissonance metrics across *all* commits in this session
         lines_added_by_human integer DEFAULT 0,
         lines_deleted_by_human integer DEFAULT 0,

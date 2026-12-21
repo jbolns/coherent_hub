@@ -20,6 +20,7 @@ Find up-to-date reference costs for Cline Pass models at `https://docs.cline.bot
 *(Do items in this subsection together)*
 - **Schema Repair:** `public."LiteLLM_SpendLogs"` is missing from the database even though migration tables show applied state. Generate missing DDL (`prisma migrate diff`) and apply it non-destructively. This unblocks `tests/test_sync.py`.
 - **Header Alignment:** Ensure the synchronization path correctly aligns with the uniform default project policy for unlabelled traffic while maintaining proper timestamp and watermark type handling.
+- **Spend-Log Linkage:** Find a way to sync spend logs to the other research tables while maintaining spend logs as a second-class citizen. Spend-log data must never take precedence over the header-derived contract, but it should be linked/cross-referenced to header-tracked requests where possible. Investigate standard correlation headers available on live requests: OpenCode currently does **not** send `X-Client-Request-Id`, though it does send `traceparent` and `b3`; also evaluate `request_id` matching and whether any client-side or proxy-side header forwarding can supply a stable correlation key.
 
 ### 4. Fix known-failing tests
 - The items in the previous subsection should unblock `tests/test_sync.py`. Ensure this is the case and get this test online.

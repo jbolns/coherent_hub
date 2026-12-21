@@ -55,10 +55,7 @@ Request Header Check -> Whitelist Check -> Valid Stage Check -> Log to DB
 
 ### Opt-In Header Contract
 A request is ingested into the `ai_research` database **only** if it satisfies all three barrier checks:
-1. **Mandatory Headers Present:** The incoming request must carry all three metadata fields:
-   * **Via custom HTTP headers:** `X-Project`, `X-Research-Stage`, and `X-Branch-ID` (the manually maintained branch/task slug — the ONLY branch identity).
-   * **Via JSON metadata (scripts/probes):** `x-litellm-spend-logs-metadata: {"branch_id": "...", "refactoring_stage": "...", "project": "..."}`
-   The headers act as a strict on/off switch: there is no fallback to any other identifier. Conversation-level ids the gateway chains from vendor `x-*-session-id` headers (and any plain `X-Session-ID`) are ignored by telemetry; a request without `X-Branch-ID`/`branch_id` is dropped at Barrier 2. Stage comes exclusively from `X-Research-Stage` / `refactoring_stage`; it is never inferred from branch names or commits.
+1. **Mandatory Headers Present:** The incoming request must carry all three contract HTTP headers: `X-Project`, `X-Research-Stage`, and `X-Branch-ID` (the manually maintained branch/task slug — the ONLY branch identity). They are the sole on/off switch for the direct callback: there is no fallback to any other identifier, metadata alias, or `spend_logs_metadata`. Conversation-level ids the gateway chains from vendor `x-*-session-id` headers (and any plain `X-Session-ID`) are ignored by telemetry; a request without `X-Branch-ID` is dropped at Barrier 2. Stage comes exclusively from `X-Research-Stage`; it is never inferred from branch names or commits. Schema-level stage defaults do not exist (`refactoring_stage` has no DB default). The JSON form `x-litellm-spend-logs-metadata: {"branch_id": "...", "refactoring_stage": "...", "project": "..."}` is consumed only by offline gateway sync, because LiteLLM SpendLogs do not persist ordinary `X-*` headers; it cannot activate the direct callback or override the contract headers.
 2. **Project Whitelist:** The target `X-Project` must exist in `PARTICIPATING_PROJECTS` (loaded from `.env`). There is no default project fallback; unlisted or missing projects drop telemetry cleanly.
 3. **Valid Stage:** `X-Research-Stage` must match a configured stage in `VALID_RESEARCH_STAGES`.
 
@@ -98,12 +95,12 @@ The hub is vendor-neutral: any OpenAI-compatible client that can attach custom r
 
 ## Database Storage (configured research schema, default `ai_research`)
 PostgreSQL holds the research schema alongside LiteLLM operational tables:
-* `request_events`: Raw log of each individual LLM request (`request_id NOT NULL` uniquely identifies an event; `event_id` is the surrogate primary key).
-* `research_sessions`: Aggregated statistics keyed by `(project, branch_id)` — `branch_id` is the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins against `repo_commits.branch_id`.
-* `repo_commits`: Git commit metrics keyed by `(project, branch_id, commit_hash)` so the same commit can retain per-branch attribution. No stage column is stored; stage comes from the joined session.
+* `request_events`: Raw log of each individual LLM request (`request_id NOT NULL` uniquely identifies an event; `event_id` is the surrogate primary key). The direct callback resolves `request_id` in the same order LiteLLM uses for `LiteLLM_SpendLogs` (response id, then standard logging object id, then `litellm_call_id`) so the unique constraint de-duplicates direct and gateway-synced rows.
+* `research_sessions`: Aggregated statistics keyed by `(project, branch_id)` (primary key) — `branch_id` is the `X-Branch-ID` slug, so one row spans one branch lifecycle and joins against `repo_commits.branch_id`.
+* `repo_commits`: Git commit metrics keyed by `(project, branch_id, commit_hash)` (primary key) so the same commit can retain per-branch attribution. No stage column is stored; stage comes from the joined session.
 * `sync_state`: High-water mark state tracker.
 
-Schema initialization and migrations are fully idempotent and executed via CLI: `uv run coherent-hub init-db`.
+Schema initialization and migrations are fully idempotent and executed via CLI: `uv run coherent-hub init-db`. Migrations converge existing schemas to the fresh `schema.sql` shape, including composite primary keys, `NOT NULL` constraints, and removal of legacy stage defaults.
 
 ## Operational & Container Quirks
 * **Bind-Mount Bytecode Trap:** `./src/coherent_hub` is mounted read-only (`:ro`) inside the `litellm` container. Standard code changes to Python telemetry logic require a container restart: 

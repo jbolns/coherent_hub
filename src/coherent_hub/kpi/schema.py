@@ -120,73 +120,76 @@ END $$;""",  # noqa: S608
     )
 
 
+def _primary_key_migration(
+    schema: str,
+    table: str,
+    columns: tuple[str, ...],
+    legacy_index: str,
+) -> str:
+    """Return SQL that replaces a legacy primary key with the composite contract key."""
+    desired_columns = "ARRAY[" + ", ".join(f"'{column}'" for column in columns) + "]"
+    column_list = ", ".join(columns)
+    return f"""DO $$
+DECLARE
+    pk_name text;
+    pk_cols text[];
+BEGIN
+    SELECT c.conname, array_agg(a.attname ORDER BY k.ord)
+    INTO pk_name, pk_cols
+    FROM pg_constraint c
+    JOIN unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+    WHERE c.conrelid = '{schema}.{table}'::regclass
+      AND c.contype = 'p'
+    GROUP BY c.conname;
+
+    EXECUTE 'DROP INDEX IF EXISTS {schema}.{legacy_index}';
+    IF pk_cols = {desired_columns} THEN
+        RETURN;
+    END IF;
+    IF pk_name IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE {schema}.{table} DROP CONSTRAINT %I', pk_name);
+    END IF;
+    EXECUTE 'ALTER TABLE {schema}.{table} ADD PRIMARY KEY ({column_list})';
+END $$;"""  # noqa: S608
+
+
 def _additive_migrations(schema: str) -> tuple[str, ...]:
     """Return idempotent additive migrations for the configured research schema."""
     return (
         f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS request_id TEXT",
         f"ALTER TABLE {schema}.request_events "
         "ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'gateway_sync'",
-        f"ALTER TABLE {schema}.request_events "
-        "ADD COLUMN IF NOT EXISTS model_version VARCHAR(100)",
-        f"ALTER TABLE {schema}.request_events "
-        "ADD COLUMN IF NOT EXISTS finish_reason VARCHAR(50)",
+        f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS model_version VARCHAR(100)",
+        f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS finish_reason VARCHAR(50)",
         f"ALTER TABLE {schema}.request_events "
         "ADD COLUMN IF NOT EXISTS prompt_tokens INTEGER DEFAULT 0",
         f"ALTER TABLE {schema}.request_events "
         "ADD COLUMN IF NOT EXISTS completion_tokens INTEGER DEFAULT 0",
-        f"ALTER TABLE {schema}.request_events "
-        "ADD COLUMN IF NOT EXISTS ttft_ms INTEGER",
+        f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS ttft_ms INTEGER",
+        f"ALTER TABLE {schema}.request_events ALTER COLUMN request_id SET NOT NULL",
         f"CREATE UNIQUE INDEX IF NOT EXISTS request_events_request_id_key "
         f"ON {schema}.request_events (request_id)",
-        f"ALTER TABLE {schema}.request_events "
-        "ALTER COLUMN request_id SET NOT NULL",
-        f"ALTER TABLE {schema}.repo_commits "
-        "ADD COLUMN IF NOT EXISTS committed_at TIMESTAMPTZ",
+        f"ALTER TABLE {schema}.request_events ALTER COLUMN refactoring_stage DROP DEFAULT",
+        f"ALTER TABLE {schema}.repo_commits ADD COLUMN IF NOT EXISTS committed_at TIMESTAMPTZ",
         f"ALTER TABLE {schema}.repo_commits DROP COLUMN IF EXISTS stage",
-        f"ALTER TABLE {schema}.research_sessions "
-        "DROP COLUMN IF EXISTS first_seen",
-        f"ALTER TABLE {schema}.research_sessions "
-        "DROP COLUMN IF EXISTS last_seen",
-        f"ALTER TABLE {schema}.repo_commits "
-        "DROP COLUMN IF EXISTS recorded_at",
-        f"""DO $$
-DECLARE
-    pk_name text;
-    pk_cols text[];
-BEGIN
-    SELECT c.conname, array_agg(a.attname ORDER BY k.ord)
-    INTO pk_name, pk_cols
-    FROM pg_constraint c
-    JOIN unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-    WHERE c.conrelid = '{schema}.research_sessions'::regclass
-      AND c.contype = 'p'
-    GROUP BY c.conname;
-    IF pk_cols = ARRAY['branch_id'] THEN
-        EXECUTE format('ALTER TABLE {schema}.research_sessions DROP CONSTRAINT %I', pk_name);
-    END IF;
-END $$;""",  # noqa: S608
-        f"CREATE UNIQUE INDEX IF NOT EXISTS research_sessions_project_branch_key "
-        f"ON {schema}.research_sessions (project, branch_id)",
-        f"""DO $$
-DECLARE
-    pk_name text;
-    pk_cols text[];
-BEGIN
-    SELECT c.conname, array_agg(a.attname ORDER BY k.ord)
-    INTO pk_name, pk_cols
-    FROM pg_constraint c
-    JOIN unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-    WHERE c.conrelid = '{schema}.repo_commits'::regclass
-      AND c.contype = 'p'
-    GROUP BY c.conname;
-    IF pk_cols = ARRAY['commit_hash'] THEN
-        EXECUTE format('ALTER TABLE {schema}.repo_commits DROP CONSTRAINT %I', pk_name);
-    END IF;
-END $$;""",  # noqa: S608
-        f"CREATE UNIQUE INDEX IF NOT EXISTS repo_commits_project_branch_commit_key "
-        f"ON {schema}.repo_commits (project, branch_id, commit_hash)",
+        f"ALTER TABLE {schema}.research_sessions DROP COLUMN IF EXISTS first_seen",
+        f"ALTER TABLE {schema}.research_sessions DROP COLUMN IF EXISTS last_seen",
+        f"ALTER TABLE {schema}.research_sessions ALTER COLUMN refactoring_stage DROP DEFAULT",
+        f"ALTER TABLE {schema}.research_sessions ALTER COLUMN project SET NOT NULL",
+        f"ALTER TABLE {schema}.repo_commits DROP COLUMN IF EXISTS recorded_at",
+        _primary_key_migration(
+            schema,
+            "research_sessions",
+            ("project", "branch_id"),
+            "research_sessions_project_branch_key",
+        ),
+        _primary_key_migration(
+            schema,
+            "repo_commits",
+            ("project", "branch_id", "commit_hash"),
+            "repo_commits_project_branch_commit_key",
+        ),
     )
 
 
@@ -198,9 +201,7 @@ def schema_sql() -> str:
 
     """
     schema = schema_name()
-    sql = (
-        resources.files("coherent_hub.kpi").joinpath(_SCHEMA_RESOURCE).read_text(encoding="utf-8")
-    )
+    sql = resources.files("coherent_hub.kpi").joinpath(_SCHEMA_RESOURCE).read_text(encoding="utf-8")
     return sql.replace("ai_research", schema)
 
 
