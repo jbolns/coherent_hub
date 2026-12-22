@@ -53,3 +53,5 @@ X-Branch-ID: <branch-id>
 Methods for sending headers vary across clients. For users of OpenCode, create a repo-level `opencode.json` (gitignored, per-user) whose `providers.litellm.headers` pull each value from its own file in the gitignored `.opencode/` folder (`project.md`, `research-stage.md`, `branch-id.md`); telemetry stays off until they exist — see `.ai/ARCHITECTURE.md` § Client Header Delivery for the full snippet. Agents working in an OpenCode setup: always update `.opencode/branch-id.md` to the current active branch to ensure the <branch-id> header matches the branch being modified. To use the hub with other clients, simply find the configuration needed to include these three headers.
 
 For deep-dive architecture specs, telemetry pipelines, and agent instructions, see the `.ai/` directory.
+
+For complete operational instructions on telemetry headers and branch-by-branch git reconciliation workflows, see [GUIDELINES.md](./GUIDELINES.md).
