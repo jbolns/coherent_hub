@@ -1,13 +1,13 @@
 # Project context
 
 ## Description
-A research-oriented LLM hub unifying cloud and local models behind a single OpenAI-compatible endpoint (LiteLLM proxy on localhost:4000). Built to log key performance indicators and support empirical study of the researcher's evolving interaction with LLM agents.
+A research-oriented LLM hub unifying cloud and local models behind a single OpenAI-compatible endpoint (LiteLLM proxy on localhost:4000). Built to support empirical study of human-AI alignment: how the researcher's interaction with LLM agents evolves, and how agent output relates to the human work that precedes and follows it.
 
 ### Long-term goal
-Systematic KPI capture — per-model/agent performance, latency, cost, fallback/reliability events, routing and delegation patterns — persisted for longitudinal analysis, giving the researcher insight into how their relation with the agents evolves. Hybrid cloud+local mixing is considered valuable infrastructure, but not the headline goal itself. NOT built yet.
+Longitudinal insight into human-AI alignment: correlating AI-agent activity with the human modifications around it. Commit tracking and comparison (AI-prefixed commits vs. human commits across a branch lifecycle, joined against header-tracked request sessions) is the first implementation step toward that goal — a starting point, not the end state. Usage economics (tokens, cost, latency, routing and fallback/reliability patterns) are captured along the way as supporting context: convenient side data, never the organizing principle of the codebase. Hybrid cloud+local mixing is likewise valuable infrastructure, not the headline goal. NOT built yet.
 
 ### Current scope
-Robust access point to cloud models + task delegation to other cloud models. Local models exist but are assistive-only (weak tool-calling integration). KPI capture is implemented for requests that opt in via the applicable headers (see below). Gateway spend-log sync exists but is inoperable — see `ROADMAP.md`. Analysis and reporting on the captured measurements are not built — see `ROADMAP.md`.
+Robust access point to cloud models + task delegation to other cloud models. Local models exist but are assistive-only (weak tool-calling integration). Header-gated request capture is implemented (see below), as is passive git reconciliation of AI vs. human commits — the two halves of the alignment comparison. Gateway spend-log sync exists but is inoperable — see `ROADMAP.md`. Analysis and reporting on the captured measurements are not built — see `ROADMAP.md`.
 
 ## Workspace Constraints & Rules
 - **No Artifact Folders:** Do NOT create `build/`, `dist/`, `out/`, or any static bundling/compilation artifact folders. 
@@ -23,7 +23,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
   - `kpi/`: Database schema bootstrap (`schema.sql`), metrics sync, and storage.
   - `main.py`: CLI command interface (`init-db`, `reconcile`).
 
-## Research Telemetry & KPI Capture
+## Research Telemetry & Capture
 - **Opt-in Only:** Telemetry records requests *only* when explicit client headers are passed:
   - `X-Project`
   - `X-Research-Stage`

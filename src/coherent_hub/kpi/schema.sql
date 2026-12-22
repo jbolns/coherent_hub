@@ -4,7 +4,9 @@ SET
     search_path TO ai_research,
     public;
 
--- 1. PER-REQUEST AMBIENT EVENTS (Synced automatically from LiteLLM spend logs)
+-- 1. PER-REQUEST RESEARCH EVENTS
+-- Primary source: the header-gated direct proxy callback. Gateway spend-log sync is a
+-- secondary enrichment source only; it never takes precedence over header-derived rows.
 CREATE TABLE IF NOT EXISTS ai_research.request_events (
     event_id SERIAL PRIMARY KEY,
     request_id TEXT NOT NULL,

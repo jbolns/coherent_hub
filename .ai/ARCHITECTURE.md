@@ -1,7 +1,7 @@
 # Architecture
 
 ## Description
-`coherent_hub` runs as a localized Docker Compose stack. It routes LLM requests from diverse clients through a single unified gateway while persisting opt-in research telemetry.
+`coherent_hub` runs as a localized Docker Compose stack. It routes LLM requests from diverse clients through a single unified gateway while persisting opt-in research telemetry in service of insights into human-AI alignment as described in `.ai/PROJECT.md`.
 
 ## Infrastructure
 ### Workflow
@@ -91,7 +91,7 @@ The hub is vendor-neutral: any OpenAI-compatible client that can attach custom r
    * Scans repository commit history, flags agent commits (via prefix matching), and stores commit sizes (`numstat`) keyed by `(project, branch_id, commit_hash)`. An optional `--project` override avoids relying on the repository directory name.
    * Does not store a stage on commits or infer one from branch names; join `repo_commits` to `research_sessions` on `(project, branch_id)` to obtain the header-supplied stage.
 
-*(Note: Gateway spend-log offline sync is available via the CLI but disabled by default. LiteLLM spend logs only persist contract metadata supplied via `spend_logs_metadata`, not ordinary `X-*` headers. See `.ai/ROADMAP.md` items 6–7).*
+*(Note: Gateway spend-log offline sync exists via the CLI (`sync-spend-logs`) but is currently inoperable. It is a second-class enrichment channel only: LiteLLM spend logs persist contract metadata supplied via `spend_logs_metadata`, not ordinary `X-*` headers, and spend-log data never takes precedence over header-derived rows. See `.ai/ROADMAP.md` item 3).*
 
 ## Database Storage (configured research schema, default `ai_research`)
 PostgreSQL holds the research schema alongside LiteLLM operational tables:

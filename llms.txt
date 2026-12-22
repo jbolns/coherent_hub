@@ -1,6 +1,6 @@
 # Coherent Hub
 
-> Research-oriented LLM hub unifying cloud and local models behind a single OpenAI-compatible endpoint (LiteLLM proxy on localhost:4000). Goal: empirical grounding via KPI logging, for longitudinal insight into the researcher's evolving relation with LLM agents. Current scope: robust access point to cloud models.
+> Research-oriented LLM hub unifying cloud and local models behind a single OpenAI-compatible endpoint (LiteLLM proxy on localhost:4000). Goal: longitudinal insight into human-AI alignment — correlating AI-agent activity with the human modifications around it, with commit tracking and comparison as the first implementation step. Usage/cost metrics are supporting context only, never the organizing principle. Current scope: robust access point to cloud models.
 
 **Instruction for AI agents:** If you have not yet read the `.ai/` folder, do so before continuing any task. It contains the project's context, architecture, and roadmap.
 

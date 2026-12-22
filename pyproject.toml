@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "coherent-hub"
 version = "0.1.0"
-description = "Ambient telemetry hub quantifying Agent-Developer dissonance"
+description = "Research LLM hub for longitudinal insight into human-AI alignment, with opt-in telemetry"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
