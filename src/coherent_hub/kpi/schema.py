@@ -176,7 +176,8 @@ def _additive_migrations(schema: str) -> tuple[str, ...]:
         f"ALTER TABLE {schema}.repo_commits DROP COLUMN IF EXISTS stage",
         f"ALTER TABLE {schema}.research_sessions DROP COLUMN IF EXISTS first_seen",
         f"ALTER TABLE {schema}.research_sessions DROP COLUMN IF EXISTS last_seen",
-        f"ALTER TABLE {schema}.research_sessions ALTER COLUMN refactoring_stage DROP DEFAULT",
+        f"ALTER TABLE {schema}.research_sessions ALTER COLUMN total_cost_usd TYPE NUMERIC(10, 6) USING total_cost_usd::NUMERIC(10, 6)",
+        f"ALTER TABLE {schema}.research_sessions ALTER COLUMN total_cost_usd SET DEFAULT 0.0",
         f"ALTER TABLE {schema}.research_sessions ALTER COLUMN project SET NOT NULL",
         f"ALTER TABLE {schema}.repo_commits DROP COLUMN IF EXISTS recorded_at",
         _primary_key_migration(

@@ -58,7 +58,7 @@ CREATE TABLE
         -- Automatically calculated usage metrics
         total_requests integer NOT NULL DEFAULT 0,
         total_tokens bigint NOT NULL DEFAULT 0,
-        total_cost_usd double precision NOT NULL DEFAULT 0,
+        total_cost_usd NUMERIC(10, 6) NOT NULL DEFAULT 0.0,
         PRIMARY KEY (project, branch_id)
     );
 

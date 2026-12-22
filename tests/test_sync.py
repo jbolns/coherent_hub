@@ -17,6 +17,43 @@ def test_gateway_sync_is_idempotent():
     """Consecutive syncs must not duplicate events and must persist the watermark."""
     db_url = settings.resolved_database_url()
 
+    with psycopg.connect(db_url) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS public."LiteLLM_SpendLogs" (
+                request_id TEXT,
+                status TEXT,
+                spend NUMERIC,
+                total_tokens INTEGER,
+                prompt_tokens INTEGER,
+                completion_tokens INTEGER,
+                model TEXT,
+                model_group TEXT,
+                custom_llm_provider TEXT,
+                metadata JSONB,
+                response JSONB,
+                request_duration_ms INTEGER,
+                "startTime" TIMESTAMPTZ,
+                "endTime" TIMESTAMPTZ,
+                "completionStartTime" TIMESTAMPTZ
+            );
+            """
+        )
+        cur.execute(
+            """
+            INSERT INTO public."LiteLLM_SpendLogs" (
+                request_id, status, spend, total_tokens, model, model_group, metadata, "startTime", "endTime"
+            )
+            VALUES (
+                'test-req-1', 'success', 0.01, 100, 'gpt-4o', 'gpt-4o',
+                '{"spend_logs_metadata": {"branch_id": "test-branch", "project": "coherent_hub", "refactoring_stage": "testing"}}'::jsonb,
+                NOW(), NOW()
+            )
+            ON CONFLICT DO NOTHING;
+            """
+        )
+        conn.commit()
+
     sync_spend_logs(batch_size=50)
     sync_spend_logs(batch_size=50)
 
