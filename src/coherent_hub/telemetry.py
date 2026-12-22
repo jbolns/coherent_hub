@@ -128,6 +128,11 @@ def _spend_log_request_id(
     standard logging object id, and only then the internal `litellm_call_id`. Matching
     that order is what lets `ON CONFLICT (request_id)` de-duplicate direct callback rows
     against offline gateway sync instead of counting the same request twice.
+
+    Known divergence: for cache hits LiteLLM appends a `_cache_hit<timestamp>` suffix to
+    the SpendLogs request id, which is deliberately not replicated here — response
+    caching is disabled in this stack. If caching is ever enabled, cache-hit callbacks
+    would de-duplicate against the original response's row (see `.ai/ROADMAP.md` item 6).
     """
     request_id = _first_meaningful(
         _response_id(response_obj),

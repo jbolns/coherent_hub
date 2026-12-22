@@ -43,6 +43,7 @@ import pytest
 from litellm.types.utils import Choices, Message, ModelResponse, Usage
 
 from coherent_hub.config import Settings, settings
+from coherent_hub.kpi.schema import schema_name
 from coherent_hub.telemetry import (
     CoherentHubLogger,
     _header_contract,
@@ -53,6 +54,7 @@ from coherent_hub.telemetry import (
 TEST_PROJECT = "coherent_hub"
 TEST_STAGE = "testing"
 OUTSIDER_PROJECT = "coherent_hub_not_participating"
+TEST_SCHEMA = schema_name()
 
 requires_participation = pytest.mark.skipif(
     TEST_PROJECT not in settings.participating_projects,
@@ -89,15 +91,15 @@ def cleanup(db_url: str):
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
         if call_ids or branch_ids:
             cur.execute(
-                """
-                DELETE FROM ai_research.request_events
+                f"""
+                DELETE FROM {TEST_SCHEMA}.request_events
                 WHERE request_id = ANY(%s) OR branch_id = ANY(%s);
-                """,
+                """,  # noqa: S608
                 (call_ids, branch_ids),
             )
         if branch_ids:
             cur.execute(
-                "DELETE FROM ai_research.research_sessions WHERE branch_id = ANY(%s);",
+                f"DELETE FROM {TEST_SCHEMA}.research_sessions WHERE branch_id = ANY(%s);",  # noqa: S608
                 (branch_ids,),
             )
         conn.commit()
@@ -184,12 +186,12 @@ def _event_for_request(db_url: str, request_id: str) -> tuple | None:
     """Return the request event stored for one request id, if any."""
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT branch_id, project, refactoring_stage, source, provider,
                    total_tokens, finish_reason
-            FROM ai_research.request_events
+            FROM {TEST_SCHEMA}.request_events
             WHERE request_id = %s;
-            """,
+            """,  # noqa: S608
             (request_id,),
         )
         return cur.fetchone()
@@ -199,11 +201,11 @@ def _session_row(db_url: str, branch_id: str) -> tuple | None:
     """Return the research session rollup stored for one branch id, if any."""
     with psycopg.connect(db_url) as conn, conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT project, refactoring_stage, total_requests, total_tokens
-            FROM ai_research.research_sessions
+            FROM {TEST_SCHEMA}.research_sessions
             WHERE branch_id = %s;
-            """,
+            """,  # noqa: S608
             (branch_id,),
         )
         return cur.fetchone()

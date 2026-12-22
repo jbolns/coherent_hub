@@ -21,7 +21,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
   - `config.py` & `telemetry.py`: LiteLLM custom logging callback for KPI capture.
   - `reconcile.py`: Git history and diff reconciliation.
   - `kpi/`: Database schema bootstrap (`schema.sql`), metrics sync, and storage.
-  - `main.py`: CLI command interface (`init-db`, `reconcile`).
+  - `main.py`: CLI command interface (`init-db`, `reconcile`, `sync-spend-logs`).
 
 ## Research Telemetry & Capture
 - **Opt-in Only:** Telemetry records requests *only* when explicit client headers are passed:

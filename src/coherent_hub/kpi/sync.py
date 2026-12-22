@@ -183,7 +183,7 @@ WITH target AS (
         e.refactoring_stage
     FROM {schema}.request_events e
     JOIN target t USING (project, branch_id)
-    ORDER BY e.project, e.branch_id, e.created_at DESC
+    ORDER BY e.project, e.branch_id, e.created_at DESC, e.event_id DESC
 )
 INSERT INTO {schema}.research_sessions (
     branch_id, project, refactoring_stage,

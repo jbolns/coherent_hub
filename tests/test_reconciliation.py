@@ -4,7 +4,27 @@ import git
 import psycopg
 
 from coherent_hub.config import settings
+from coherent_hub.kpi.schema import schema_name
 from coherent_hub.reconcile import reconcile_repo
+
+SCHEMA = schema_name()
+
+
+def test_reconciliation_empty_repo(tmp_path, monkeypatch):
+    """A repository with no commits (unborn HEAD) yields zero commits, not a crash."""
+    test_project = "test-project-empty-repo"
+    monkeypatch.setattr(
+        settings,
+        "participating_projects",
+        [*settings.participating_projects, test_project],
+    )
+    repo_path = tmp_path / "empty-repo"
+    repo_path.mkdir()
+    repo = git.Repo.init(repo_path)
+    try:
+        assert reconcile_repo(str(repo_path), project=test_project) == 0
+    finally:
+        repo.close()
 
 
 def test_reconciliation_flow(tmp_path, monkeypatch):
@@ -50,11 +70,11 @@ def test_reconciliation_flow(tmp_path, monkeypatch):
         # 3. Verify commits were stored in PostgreSQL under the isolated project name
         with psycopg.connect(db_url) as conn, conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT commit_hash, branch_id, is_agent, lines_added
-                FROM ai_research.repo_commits
+                FROM {SCHEMA}.repo_commits
                 WHERE project = %s AND commit_hash = ANY(%s);
-                """,
+                """,  # noqa: S608
                 (test_project, commit_hashes),
             )
             rows = cur.fetchall()
@@ -66,10 +86,10 @@ def test_reconciliation_flow(tmp_path, monkeypatch):
         # 4. Cleanup: Purge only commits created by this test
         with psycopg.connect(db_url) as conn, conn.cursor() as cur:
             cur.execute(
-                """
-                DELETE FROM ai_research.repo_commits
+                f"""
+                DELETE FROM {SCHEMA}.repo_commits
                 WHERE project = %s AND commit_hash = ANY(%s);
-                """,
+                """,  # noqa: S608
                 (test_project, commit_hashes),
             )
             conn.commit()

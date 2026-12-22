@@ -21,11 +21,10 @@ services:
       - OLLAMA_FLASH_ATTENTION=1
       - OLLAMA_KEEP_ALIVE=1h
       - OLLAMA_PARALLEL=1
-      - HTTP_TIMEOUT=300s
     networks:
       - ollama-hub
 
-    # Bring PostGreSQL online for async task sharing
+    # PostgreSQL: LiteLLM proxy state + the research telemetry schema
   postgres:
     image: postgres:16-alpine
     container_name: postgres

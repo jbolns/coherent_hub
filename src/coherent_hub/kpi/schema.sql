@@ -10,7 +10,7 @@ SET
 CREATE TABLE IF NOT EXISTS ai_research.request_events (
     event_id SERIAL PRIMARY KEY,
     request_id TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'gateway_sync',
+    source TEXT NOT NULL DEFAULT 'direct_callback',
     branch_id VARCHAR(255) NOT NULL,
     project VARCHAR(255) NOT NULL,
     refactoring_stage VARCHAR(100) NOT NULL,

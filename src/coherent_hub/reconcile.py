@@ -97,6 +97,11 @@ def reconcile_repo(
         raise ValueError(f"{path} is not a readable Git repository.") from exc
 
     branch = _current_branch(repo)
+    if not repo.head.is_valid():
+        # Unborn HEAD: the repository has no commits to reconcile yet.
+        repo.close()
+        return 0
+
     processed = 0
     schema = schema_name()
     upsert_sql = _UPSERT_SQL.format(schema=schema)

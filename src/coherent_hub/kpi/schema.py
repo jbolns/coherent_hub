@@ -159,7 +159,8 @@ def _additive_migrations(schema: str) -> tuple[str, ...]:
     return (
         f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS request_id TEXT",
         f"ALTER TABLE {schema}.request_events "
-        "ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'gateway_sync'",
+        "ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'direct_callback'",
+        f"ALTER TABLE {schema}.request_events ALTER COLUMN source SET DEFAULT 'direct_callback'",
         f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS model_version VARCHAR(100)",
         f"ALTER TABLE {schema}.request_events ADD COLUMN IF NOT EXISTS finish_reason VARCHAR(50)",
         f"ALTER TABLE {schema}.request_events "

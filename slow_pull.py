@@ -7,15 +7,15 @@ handling connection drops and layer retries on unstable networks.
 import json
 import time
 
-import requests  # intentionally undeclared in pyproject.toml; provided transitively by google-genai
+import requests
 
 ###################
 # MODEL SELECTION #
 ###################
 MODELS_TO_PULL = [
     "qwen2.5:14b",
-    #"qwen2.5-coder:14b",
-    "deepseek-coder-v2:16b"
+    "qwen2.5-coder:14b",
+    "deepseek-coder-v2:16b",
 ]
 
 ###############
