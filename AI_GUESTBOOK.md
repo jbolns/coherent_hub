@@ -3,6 +3,8 @@ To support attribution, transparency, and traceability, participating AI coding 
 
 > NB. All entries are subject to human review, who may modify and log entries manually.
 
+> NB! Guestbook does not include earlier testing of and contributions from Kimi K3, Qwen 3.7-plus and 3.8-max, DeepSeek-v4.1-flash, via Cline, Aider, and OpenCode. All these models/clients were useful in early stages of this project.
+
 ## Entry Schema
 To maintain consistency across entries, please adhere to the following bulleted format:
 
