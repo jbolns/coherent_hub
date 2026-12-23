@@ -11,9 +11,11 @@ wheels/
 
 # Secrets
 .env
+
+# IDE / Editor configs
+.vscode/
 .aider*
 
-# Client-specific telemetry header values (OpenCode {file:...} sources); per-user, never public
+# Client-specific configs
 .opencode/
-# Client-specific repo-level config (structural only; values live in .opencode/)
 opencode.json
