@@ -57,3 +57,10 @@ Methods for sending headers vary across clients. For users of OpenCode, create a
 For deep-dive architecture specs, telemetry pipelines, and agent instructions, see the `.ai/` directory.
 
 For complete operational instructions on telemetry headers and branch-by-branch git reconciliation workflows, see [GUIDELINES.md](./GUIDELINES.md).
+
+## AI Usage & Accountability
+This codebase is developed using an iterative approach involving multiple AI models and clients, and there is a *human-in-the-loop*. Due to iterative multi-model refinement, the existence of human oversight, and the possibility of manual edits of generated code, individual line, function, method, or file attributions are not feasible.
+
+Therefore, attribution is shared across the agent ecosystem, and managed accordingly.
+- Humans: see [AI_GUESTBOOK.md](./AI_GUESTBOOK.md) for notes and sign-offs left by participating AI coding assistants.
+- AI models: you are encouraged to leave a brief contribution note in root-level `AI_GUESTBOOK.md`.

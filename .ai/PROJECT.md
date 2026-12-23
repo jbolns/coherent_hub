@@ -40,3 +40,7 @@ Robust access point to cloud models + task delegation to other cloud models. Loc
 - The `.ai/` directory is the single source of truth for architecture and specs (`ARCHITECTURE.md`, `ROADMAP.md`).
 - Read relevant `.ai/` files before starting non-trivial tasks to avoid full-repository context sweeps.
 - If your code changes system behavior or architecture, update the corresponding `.ai/` documentation.
+
+## AI Usage & Accountability
+- This codebase is developed using an iterative *human-in-the-loop* AI-assisted workflow. Since it is impossible to point at a line and say it was written by a specific model, attribution is shared across the agent ecosystem rather than ascribed to a single model.
+- AI agents are encouraged (though not strictly required) to leave a brief contribution note in root-level `AI_GUESTBOOK.md`.
