@@ -23,6 +23,7 @@ from litellm.integrations.custom_logger import CustomLogger
 
 from coherent_hub.config import settings
 from coherent_hub.kpi.schema import ensure_schema, schema_name
+from coherent_hub.utils.sanitization import sanitize_slug, sanitize_stage
 
 _SCHEMA_READY = False
 
@@ -74,7 +75,12 @@ def _complete_contract(values: dict[str, Any]) -> dict[str, str] | None:
     for key in _CONTRACT_KEYS:
         value = values.get(key)
         if isinstance(value, str) and value.strip():
-            contract[key] = value.strip()
+            if key in {"branch_id", "project"}:
+                contract[key] = sanitize_slug(value)
+            elif key == "refactoring_stage":
+                contract[key] = sanitize_stage(value)
+            else:
+                contract[key] = value.strip()
     return contract if set(contract) == set(_CONTRACT_KEYS) else None
 
 
@@ -188,6 +194,11 @@ def _ensure_schema_once() -> None:
 
 class CoherentHubLogger(CustomLogger):
     """Custom LiteLLM logger that writes rich API telemetry to PostgreSQL."""
+
+    def __init__(self):
+        """Initialise Logger."""
+        super().__init__()
+        self._dropped_events_count = 0
 
     def log_success_event(self, kwargs, response_obj, start_time, end_time):
         """Capture successful synchronous LLM calls and save telemetry."""
@@ -334,7 +345,12 @@ class CoherentHubLogger(CustomLogger):
                 )
                 conn.commit()
         except (psycopg.Error, ValueError, AttributeError, KeyError, TypeError, RuntimeError) as e:
-            print(f"CoherentHubLogger error on success event: {e}", file=sys.stderr)
+            self._dropped_events_count += 1
+            print(
+                f"[Coherent Hub Warning] Telemetry event dropped due to database/runtime error: {e} "
+                f"(total dropped this session: {self._dropped_events_count})",
+                file=sys.stderr,
+            )
 
     async def async_log_success_event(self, kwargs, response_obj, start_time, end_time):
         """Capture successful asynchronous LLM calls without blocking the event loop."""

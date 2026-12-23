@@ -66,6 +66,7 @@ uv run coherent-hub reconcile <repo_path> [--project <project_name>]
    - Create and checkout a dedicated feature/experiment branch.
    - Update `.opencode/branch-id.md` to match the current branch slug.
    - Set the appropriate stage in `.opencode/research-stage.md`.
+   - *Note on Concurrency:* Coherent Hub is designed around a **single researcher per branch** operational model. Ensure that parallel experiments or concurrent model comparison runs use distinct branch slugs and independent header configurations; concurrent writes from different clients sharing the same branch slug will interleave metrics.
 2. **Execution:** 
    - Drive LLM agent interactions through the LiteLLM proxy (`localhost:4000/v1`) with headers attached.
    - Make commits using the agent commit prefix convention (`AI: ...`) for agent-generated changes.

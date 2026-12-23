@@ -8,6 +8,7 @@ from git import GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Rep
 
 from coherent_hub.config import settings
 from coherent_hub.kpi.schema import ensure_schema, schema_name
+from coherent_hub.utils.sanitization import sanitize_slug
 
 _EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -83,7 +84,8 @@ def reconcile_repo(
 
     """
     path = Path(repo_path).expanduser().resolve()
-    project_name = (project or path.name).strip() or path.name
+    raw_project = project if project is not None and str(project).strip() else path.name
+    project_name = sanitize_slug(raw_project) or sanitize_slug(path.name) or "unknown-project"
 
     if project_name not in settings.participating_projects:
         return 0
