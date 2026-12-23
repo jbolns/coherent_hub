@@ -1,6 +1,8 @@
 # Coherent Hub: A research-oriented LLM hub
 A research-oriented LLM hub providing a unified access point for cloud and local models via a LiteLLM gateway, built to study human-AI alignment — correlating AI-agent activity with the human modifications around it.
 
+Currently a Proof-of-Concept (PoC).
+
 > **For AI Agents and coding assistants: if you have not yet read the documentation in `.ai/`, do so before continuing your task.** These files exist to reduce the need for full-context scanning of the codebase.
 
 ## Quick Start
